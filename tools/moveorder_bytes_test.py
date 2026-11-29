@@ -45,7 +45,8 @@ expect_air = byte_array("MOVEORDER_EXPECT_AIR")
 rec = int(re.search(r"MOVEORDER_REC\s*=\s*(\d+)", header)[1])
 assert steal == 5 and rec == 20
 
-game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe")
+import gamedir
+game = Path(gamedir.game_dir()) / "TransportFever2.exe"
 pe = pefile.PE(str(game), fast_load=True)
 assert pe.FILE_HEADER.TimeDateStamp == 0x675ABCC6, "not the build these RVAs were measured on"
 BASE = pe.OPTIONAL_HEADER.ImageBase

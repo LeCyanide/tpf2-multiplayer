@@ -25,7 +25,8 @@ relay = (repo / "native/src/hotjoinrelay_slice.asm").read_text(encoding="utf-8")
 sites = re.findall(r'\{ "([\w-]+)",\s*(0x[0-9a-f]+), (\d+), \{ ([^}]*) \}, (\d+), (\w+), &(\w+) \}', source)
 assert [s[0] for s in sites] == ["candidates", "departures", "arrivals", "idle", "capacity", "freed-ids", "step"], sites
 
-game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe")
+import gamedir
+game = Path(gamedir.game_dir()) / "TransportFever2.exe"
 pe = pefile.PE(str(game), fast_load=True)
 assert pe.FILE_HEADER.TimeDateStamp == 0x675ABCC6, "not the build these RVAs were measured on"
 BASE = pe.OPTIONAL_HEADER.ImageBase

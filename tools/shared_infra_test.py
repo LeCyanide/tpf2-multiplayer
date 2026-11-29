@@ -110,7 +110,7 @@ end
 print('PASS real inject.lua: foreign upgrades/demolition/replacements refused, owner construction changes scheduled')
 
 # Check guarded instruction bytes against the real installed executable.
-exe = pefile.PE(r'C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe', fast_load=True)
+exe = pefile.PE(__import__('gamedir').game_dir() + '/TransportFever2.exe', fast_load=True)
 assert exe.get_data(0x11673da,18) == bytes.fromhex('90 48 85 f6 74 26 48 8d 85 80 00 00 00 48 89 44 24 20')
 assert exe.get_data(0x11677a3,22) == bytes.fromhex('4c 8d 85 80 00 00 00 48 8d 95 90 00 00 00 49 8b cf e8 67 65 01 00')
 

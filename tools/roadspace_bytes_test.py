@@ -49,7 +49,8 @@ cap = int(re.search(r"ROADSPACE_MAX_TERMS\s*=\s*(\d+)",
 assert steal == 5, "the near detour is a 5-byte jmp rel32"
 assert len(expect_a) >= steal and len(expect_b) >= steal
 
-game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe")
+import gamedir
+game = Path(gamedir.game_dir()) / "TransportFever2.exe"
 pe = pefile.PE(str(game), fast_load=True)
 assert pe.FILE_HEADER.TimeDateStamp == 0x675ABCC6, "not the build these RVAs were measured on"
 BASE = pe.OPTIONAL_HEADER.ImageBase

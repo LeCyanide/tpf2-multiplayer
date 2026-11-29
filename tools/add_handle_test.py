@@ -55,7 +55,8 @@ RVA_RELEASE = 0x9D3210        # what the UI's callback runs per handle (reads ha
 LINE_LIST = 0x610380          # a vehicle's line picker, New Line: Add, COPY, hand to the UI, destroy
 LINE_MANAGER = 0x618FF0       # the Line manager window, New Line: Add, destroy
 
-game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe")
+import gamedir
+game = Path(gamedir.game_dir()) / "TransportFever2.exe"
 if not game.exists():
     print("SKIP: the game is not installed here")
     sys.exit(0)

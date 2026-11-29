@@ -36,7 +36,7 @@ game through the registry; for the others, edit the path variables at the top of
 |---|---|---|
 | `proxy` | `tpf2_bridge_mp.dll` and `alut.dll` | takes no suffix: close the game first |
 | `host` | `tpf2_pluginhost.dll` (and `alut.dll` again) | |
-| `menu` | `tpf2_menu.dll` | also copies the new DLL into the game folder when it is not locked |
+| `menu` | `tpf2_menu.dll` | `tools\deploy_shipping.ps1` puts it into the game |
 | `slice` | `tpf2_slice.dll` | |
 | `all` | all of the above | |
 | `previews` | `tpf2_previews.dll` | optional shared 3D previews; separate from `all` and shipping deployment; see [BUILD_PREVIEWS.md](BUILD_PREVIEWS.md) |
@@ -126,6 +126,9 @@ collect `tpf2_bridge.log`, `tpf2_proxy.log`, `tpf2_menu.log` or minidumps.
 
 ## Checks and tests
 
+- **`python tools\run_tests.py`** runs every offline test, skipping those that need what is not there; GitHub runs
+  it on pushes to `dev` and on pull requests (`.github/workflows/tests.yml`). The scripts find the game in any
+  Steam library (`tools\gamedir.py`); `TPF2_GAME_DIR` overrides it.
 - **`python tools\luacheck.py [files]`** after every Lua edit. It parses every Lua file under `mod/` and
   reports a UTF-8 BOM, parse errors, more than 200 top-level locals (counting a module factory's body),
   raw newlines inside strings, calls to a `local function` before its definition, and reads of a
@@ -202,7 +205,7 @@ installing the new MSI (or running the Proton installer again): there is no in-g
 2. `powershell -ExecutionPolicy Bypass -File installer\build_msi.ps1 -AcceptWixEula -Validate`.
 3. Tag the commit `v<version>`. Push the tag before fast-forwarding `main` to it: the workflow builds on tags and on
    `main`, and a `main` push whose commit a tag already built is skipped, so a release costs one build. Nothing
-   builds on `dev`. The tag run builds the install files (below) as a workflow artifact and drafts the release
+   builds on `dev` (only the tests run there). The tag run builds the install files (below) as a workflow artifact and drafts the release
    with a **Download** table of the two launchers (linked on the `v<version>` page), followed by `installer/RELEASE-<version>.md` when that file
    exists, then GitHub's generated list of pull requests. The Proton installers are pinned to the tag by the
    workflow.

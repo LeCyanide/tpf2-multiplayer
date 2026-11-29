@@ -8,7 +8,7 @@ import sys
 from lupa.lua52 import LuaRuntime
 
 root = Path(__file__).resolve().parents[1]
-workshop = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('D:/SteamLibrary/steamapps/workshop/content/1066780/2138210967')
+workshop = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__import__('gamedir').workshop_dir()) / '2138210967'
 lua = LuaRuntime(unpack_returned_tuples=True)
 lua.globals().MP = (root / 'mod/mp_lockstep_1/res/scripts').as_posix()
 lua.globals().WORKSHOP = (workshop / 'res/scripts').as_posix()

@@ -48,7 +48,8 @@ assert len(expect) == 5 and expect[0] == 0xE8, "the site must be a 5-byte call"
 # the stub keeps it a CALL (rewrites only bytes at at+1), never a jmp
 assert "memcpy((void*)(at + 1), &r32, 4)" in source, "the install must rewrite only the rel32, keeping 0xE8"
 
-game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe")
+import gamedir
+game = Path(gamedir.game_dir()) / "TransportFever2.exe"
 pe = pefile.PE(str(game), fast_load=True)
 assert pe.FILE_HEADER.TimeDateStamp == 0x675ABCC6, "not the build these RVAs were measured on"
 

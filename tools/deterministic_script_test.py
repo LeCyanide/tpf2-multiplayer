@@ -5,7 +5,7 @@ from natural_town_growth_probe import runtime
 
 REPO = Path(__file__).resolve().parents[1]
 SOURCE = (REPO / 'mod/mp_lockstep_1/res/scripts/mp/deterministic_script.lua').read_text()
-GAME_INIT = Path(os.environ.get('TPF2MP_GAME_INIT', r'C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\res\scripts\init.lua')).read_text()
+GAME_INIT = Path(os.environ.get('TPF2MP_GAME_INIT', __import__('gamedir').game_dir() + '/res/scripts/init.lua')).read_text()
 # Use the shipped override, which discards unpack's start/end arguments.
 GAME_UNPACK = GAME_INIT[GAME_INIT.index('local unpackhelper'):GAME_INIT.index('api = {}')]
 

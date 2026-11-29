@@ -21,6 +21,9 @@ if %ERRORLEVEL% neq 0 (
     exit /b 1
 )
 
+echo [WARNING] The Python lobby was NOT rebuilt: the game keeps its old netpunch.exe.
+echo           See netpunch\README.md, "Freezing", after changing anything in netpunch\.
+
 echo =======================================================
 echo   3. Validating network and version tests...
 echo =======================================================

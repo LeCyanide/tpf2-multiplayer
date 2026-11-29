@@ -47,7 +47,8 @@ assert "RVA_GET_COMPONENT_SG" not in source and "(GetComp)" not in source, "the 
 assert "TrainOrderSlot(engine, entity, ti)" in source, "the station-group walk must use the non-asserting slot scan"
 assert len(expect) == 6
 
-game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe")
+import gamedir
+game = Path(gamedir.game_dir()) / "TransportFever2.exe"
 pe = pefile.PE(str(game), fast_load=True)
 assert pe.FILE_HEADER.TimeDateStamp == 0x675ABCC6, "not the measured build"
 text = next(s for s in pe.sections if s.Name.rstrip(b"\0") == b".text")

@@ -36,7 +36,8 @@ import time
 import numpy as np
 import pefile
 
-EXE_PATH = r'C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe'
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")); import gamedir
+EXE_PATH = os.path.join(gamedir.game_dir(), "TransportFever2.exe")
 NTDLL_PATH = r'C:\Windows\System32\ntdll.dll'
 
 # Samples landing in these ntdll exports mean a thread is WAITING, not working.

@@ -56,7 +56,8 @@ assert "InstallPausedTick();" in source, "InstallPausedTick is never called"
 assert call == site + 17, "the call is the last instruction of the guarded window"
 assert len(expect) == 22
 
-game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe")
+import gamedir
+game = Path(gamedir.game_dir()) / "TransportFever2.exe"
 pe = pefile.PE(str(game), fast_load=True)
 assert pe.FILE_HEADER.TimeDateStamp == 0x675ABCC6, "not the build these RVAs were measured on"
 

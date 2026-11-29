@@ -6,16 +6,6 @@ something here is fixed, the release note says so and the entry goes.
 
 ## Lockstep and pacing
 
-- **The leader role does not move** *(from the code)*. Only the current leader reads the lobby's
-  leader letter, so an instance named leader later (a relay lobby after its first leader leaves,
-  or one whose first leader is not letter `a`) never learns it, and no instance acts as the
-  session clock. See [ARCHITECTURE.md](ARCHITECTURE.md#pacing-and-game-speed).
-- **History sent to a catching-up follower breaks parameterised commands** *(from the code,
-  re-checked 2026-09-20)*. The history pump appends `hist=1 hfor=<letter>` after the line's
-  greedy `params=` tail, so constructions and upgrades replayed from history arrive with the
-  tail inside their parameters and without their history flag. A frozen join (0.6) loads a
-  save instead of history, so this only reaches a follower that fell more than 8 units behind
-  during play.
 - **Far behind, actions are off.** More than 15 units behind the fastest game, a player's builds,
   buys and edits are cancelled until they are back within 2 units. By design, but it surprises.
 
@@ -28,13 +18,6 @@ something here is fixed, the release note says so and the entry goes.
   same panel with a framebuffer blit (`native/src/gl_overlay.h`, tested offline by
   `tools/test_gl_overlay.py`). `tpf2_menu.log` says `OpenGL: hooked SDL2's SwapBuffers import`
   at start and `OpenGL overlay off: <why>` if the driver refuses it; Vulkan is unchanged.
-- **After a crash, the restarted game can lose its instance letter.** The slice reads
-  `tpf2_instance.txt` at attach; when the file still names the crashed process (the bridge
-  rewrites it a moment later), the slice refuses the letter and logs `identity file pid=... !=
-  mine ... -- refusing instance letter`. From then on that game's captures are not shipped:
-  everything the player does replicates nowhere, with no other symptom. Seen in the logs of
-  [issue #7](https://github.com/silver2127/tpf2-multiplayer/issues/7). Restarting the game
-  once more clears it. Fix pending: re-read the identity until the bridge has written it.
 - **A host crashed when creating a line** ([issue #7](https://github.com/silver2127/tpf2-multiplayer/issues/7),
   0.6.1.9, two players through the master's relay). Not reproduced on the rig; the crashing
   run's own logs (`%LOCALAPPDATA%\tpf2mp\logs\<stamp>-previous\`) and the game's crash dump are

@@ -41,7 +41,8 @@ assert "showicons=0" in source, "the kill switch is gone from the source"
 assert 'FlagsSayOff("showicons")' in source, "the install no longer consults the kill switch"
 assert "InstallShowAllIcons();" in source, "InstallShowAllIcons is never called"
 
-game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe")
+import gamedir
+game = Path(gamedir.game_dir()) / "TransportFever2.exe"
 pe = pefile.PE(str(game), fast_load=True)
 assert pe.FILE_HEADER.TimeDateStamp == 0x675ABCC6, "not the build these RVAs were measured on"
 text = next(s for s in pe.sections if s.Name.rstrip(b"\0") == b".text")
