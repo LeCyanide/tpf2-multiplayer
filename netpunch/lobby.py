@@ -130,10 +130,15 @@ is the star's centre (frames, chat, roster, save fan-out) and the master-server
 announcer, but NOT a player. The oldest connected joiner is the LEADER: the
 roster names it as ``host`` and carries ``relay: true``. Every roster carries a
 sticky ``letters`` map (name -> origin letter; a relay gives a to the first
-joiner ever, a game host keeps a; never reused while the lobby lives), so the menu DLL gives the leader the host role
-(START GAME, the hot-join sync save) and every bridge keeps its letter across
-leader changes. The leader UPLOADS its save to the relay (the client-side
-``start`` command drives a _HostSaveTransfer at the relay); the relay stores it
+joiner ever, a game host keeps a). A letter stays with a player who is
+connected, so a rename or a leader change never renumbers anyone. The menu
+and the bridge only accept a..z then aa..zz (702 names); once that pool is
+full, a letter whose player has left can go to someone new, and a join is
+rejected instead of stalling the relay when every letter is still in use.
+The menu DLL gives the leader the host role (START GAME, the hot-join sync
+save) and every bridge keeps its letter across leader changes. The leader
+UPLOADS its save to the relay (the client-side ``start`` command drives a
+_HostSaveTransfer at the relay); the relay stores it
 as its own incoming_save.* and pushes it to every peer that has not started,
 then broadcasts ``start``. The leader accepts that start because it uploaded.
 
@@ -4155,12 +4160,86 @@ class _RendezvousKnock:
 # --------------------------------------------------------------------------- #
 # HOST: single socket, N peers, authority for roster + chat relay
 # --------------------------------------------------------------------------- #
+# a..z, then aa..zz. originName() (menu_hook.cpp / lobby_linux.cpp OriginName)
+# writes into a 2-character buffer and the bridge accepts [a-z]{1,2} only, so
+# this is the whole alphabet those clients can use. 26 + 26*26 = 702. The
+# formula's `% 26` makes index 702 repeat "aa"; a search that keeps going
+# until it sees a new letter never returns.
+ORIGIN_LETTER_COUNT = 26 + 26 * 26
+ORIGIN_LETTERS_FULL = "lobby full: all {n} player letters (a..zz) are in use; a connected player has to leave first"
+
+
+def origin_letters_full_reason():
+    """The reject text a joiner is shown when no origin letter can be given."""
+    return ORIGIN_LETTERS_FULL.format(n=ORIGIN_LETTER_COUNT)
+
+
+class OriginLettersExhausted(Exception):
+    """Every usable origin letter is held by a player still in the lobby."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.name = name
+
+
 def _origin_letter(idx):
-    """a..z, then aa, ab, ... -- the same sequence the menu DLL's originName() uses."""
+    """a..z, then aa, ab, ... zz -- the same sequence the menu DLL's originName() uses.
+
+    Only defined for ``0 <= idx < ORIGIN_LETTER_COUNT``. Past that the menu
+    formula repeats from aa, so callers stop at the count instead of walking
+    until a letter looks new.
+    """
     if idx < 26:
         return chr(97 + idx)
     idx -= 26
     return chr(97 + (idx // 26) % 26) + chr(97 + idx % 26)
+
+
+def _take_origin_letter(name, letters, live, reserved=()):
+    """Assign ``name`` a letter in ``letters`` (mutated). Return ``(letter, released)``.
+
+    A name already in the map keeps its letter (``released`` is empty).
+    Otherwise the lowest letter nobody holds. ``reserved`` (a game host's
+    ``a``) is never handed out. When all ``ORIGIN_LETTER_COUNT`` letters are
+    taken, the lowest one whose holders are all outside ``live`` is reused
+    and those holders are dropped -- a connected player is never renumbered.
+    Raises :class:`OriginLettersExhausted` when every usable letter is held
+    by someone in ``live``. The search is bounded: it does not walk indexes
+    forever, which is what hung a relay once 702 names had been remembered
+    (``_origin_letter`` repeats after that).
+    """
+    if name in letters:
+        return letters[name], []
+    reserved = set(reserved)
+    live = set(live)
+    holders = {}
+    for held_name, letter in letters.items():
+        holders.setdefault(letter, []).append(held_name)
+    chosen = None
+    for i in range(ORIGIN_LETTER_COUNT):
+        cand = _origin_letter(i)
+        if cand in reserved or holders.get(cand):
+            continue
+        chosen = cand
+        break
+    released = []
+    if chosen is None:
+        for i in range(ORIGIN_LETTER_COUNT):
+            cand = _origin_letter(i)
+            if cand in reserved:
+                continue
+            who = holders.get(cand) or []
+            if who and all(n not in live for n in who):
+                chosen = cand
+                released = list(who)
+                break
+    if chosen is None:
+        raise OriginLettersExhausted(name)
+    for n in released:
+        if letters.get(n) == chosen:
+            del letters[n]
+    letters[name] = chosen
+    return chosen, released
 
 
 class _PeerConn:
@@ -4287,30 +4366,45 @@ def run_host(sock, my_name, io, code=None, stop=None, drop_after=DROP_AFTER,
         a = leader_addr()
         return peers[a]["name"] if a is not None else ""
 
+    def persist_letters():
+        if not relay_only:
+            return
+        try:
+            with open(letters_path, "w", encoding="utf-8") as f:
+                json.dump(letters, f)
+        except OSError:
+            pass
+
     def letter_for(name):
         """A player's origin letter, fixed the first time the lobby sees them.
+
         A game host is 'a'; joiners take the lowest letter never handed out, so
         nobody is renumbered while the game runs. Letters used to be positions
         in the sorted roster: a joiner whose name sorted first moved everyone
         after it to another letter mid-game, and the worlds desynced
-        (2026-09-26)."""
+        (2026-09-26).
+
+        The alphabet is 702 names (a..zz). A dedicated relay remembers every
+        name it has ever seen, so the old search -- walk ``_origin_letter``
+        until one was not in use -- spun forever once those 702 were taken,
+        and the host loop never served another packet. A letter whose owner
+        is not connected is reused at that point. If every letter is held by
+        someone still here, :class:`OriginLettersExhausted` is raised and the
+        join is rejected.
+        """
         if not relay_only and name == host_name:
             return "a"
-        if name not in letters:
-            used = set(letters.values())
-            if not relay_only:
-                used.add("a")
-            i = 0
-            while _origin_letter(i) in used:
-                i += 1
-            letters[name] = _origin_letter(i)
-            if relay_only:
-                try:
-                    with open(letters_path, "w", encoding="utf-8") as f:
-                        json.dump(letters, f)
-                except OSError:
-                    pass
-        return letters[name]
+        had = name in letters
+        letter, released = _take_origin_letter(
+            name, letters, [p["name"] for p in peers.values()],
+            () if relay_only else ("a",))
+        if relay_only and (not had or released):
+            persist_letters()
+        if released:
+            who = "relay" if relay_only else "host"
+            log(f"[{who}] origin letter {letter!r} reused for {name!r} "
+                f"(released from {', '.join(released)}, not connected)")
+        return letter
 
     def roster_letters():
         names = [p["name"] for p in peers.values()] + ([] if relay_only else [host_name])
@@ -4741,22 +4835,21 @@ def run_host(sock, my_name, io, code=None, stop=None, drop_after=DROP_AFTER,
             _send_data(sock, addr, {"t": "reject", "reason": "A world sync is in progress and your version cannot take part in it. Update the mod, or try again in a moment."})
             return
         late = False
+        new_peer = False
+        renamed_from = None
         if addr in peers:                                   # rename in place
             old_name = peers[addr]["name"]
             peers[addr]["name"] = _dedupe(name, all_names(exclude_addr=addr))
             peers[addr]["asked"] = name
+            if peers[addr]["name"] != old_name:
+                renamed_from = old_name
             # The origin letter goes with the player, not the name: letter_for keys
             # by name, so a rename handed out a NEW letter mid-game -- the
             # renumbering letter_for exists to prevent (2026-09-26).
             new_name = peers[addr]["name"]
             if new_name != old_name and old_name in letters and new_name not in letters:
                 letters[new_name] = letters.pop(old_name)
-                if relay_only:
-                    try:
-                        with open(letters_path, "w", encoding="utf-8") as f:
-                            json.dump(letters, f)
-                    except OSError:
-                        pass
+                persist_letters()
             if profile:
                 peers[addr]["profile"] = profile
             peers[addr]["mesh"] = bool(is_mesh)
@@ -4766,6 +4859,16 @@ def run_host(sock, my_name, io, code=None, stop=None, drop_after=DROP_AFTER,
                 log(f"[host] rejected {addr} (lobby full)")
                 return
             assigned = _dedupe(name, all_names())
+            # Allocate before the peer is inserted. The alphabet is finite
+            # (a..zz); taking a letter must not spin, and a failure has to
+            # reach this client as a reject rather than leave them half-joined.
+            try:
+                letter_for(assigned)
+            except OriginLettersExhausted:
+                reason = origin_letters_full_reason()
+                _send_data(sock, addr, {"t": "reject", "reason": reason})
+                log(f"[host] rejected {addr} as {assigned!r} ({reason})")
+                return
             # coop: company 1. companies: a returning name gets its chip back when
             # nobody took it, anyone else the lowest free id.
             if mode[0] == "companies":
@@ -4778,6 +4881,7 @@ def run_host(sock, my_name, io, code=None, stop=None, drop_after=DROP_AFTER,
                            "started": False, "profile": profile,
                            "links": [], "mesh": bool(is_mesh),
                            "company": company}
+            new_peer = True
             remember_chip(assigned, company)
             if dual is not None and isinstance(addr, tuple) and not dual.has_link(addr):
                 # our half of the TCP simultaneous open toward the joiner (a NAT that
@@ -4825,7 +4929,31 @@ def run_host(sock, my_name, io, code=None, stop=None, drop_after=DROP_AFTER,
             else:
                 log(f"[host] frozen join NOT possible for {peers[addr]['name']!r} "
                     f"({'its version has no resync' if recovery_protocol != 4 else recovery_unavailable_reason()}) -- the menu's hot-join save serves it")
-        letter_for(peers[addr]["name"])          # fixed now, in join order
+        try:
+            letter_for(peers[addr]["name"])      # fixed now, in join order
+        except OriginLettersExhausted:
+            # Never leave a peer in the roster with no letter: the next roster
+            # would try again and take the host loop down. A rename keeps the
+            # name it already had. A peer added in this call is removed, and
+            # that client is told why.
+            reason = origin_letters_full_reason()
+            if renamed_from is not None and addr in peers:
+                cur = peers[addr]["name"]
+                if cur != renamed_from and cur in letters and renamed_from not in letters:
+                    letters[renamed_from] = letters.pop(cur)
+                    persist_letters()
+                peers[addr]["name"] = renamed_from
+                peers[addr]["asked"] = renamed_from
+                _send_data(sock, addr, {"t": "status", "state": "connected", "detail": reason})
+                log(f"[host] {addr} kept the name {renamed_from!r} ({reason})")
+                return
+            _send_data(sock, addr, {"t": "reject", "reason": reason})
+            log(f"[host] rejected {addr} ({reason})")
+            if new_peer and addr in peers:
+                del peers[addr]
+                if transfer[0] is not None:
+                    transfer[0].on_peer_dropped(addr)
+            return
         _send_data(sock, addr, {"t": "welcome", "version": LOBBY_VERSION, "release": RELEASE_VERSION,
                                 "transport_lobby": transport_lobby,
                                 "you": peers[addr]["name"], "host": leader_name(),
