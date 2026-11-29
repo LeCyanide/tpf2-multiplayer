@@ -304,7 +304,8 @@ class Connection:
                     self._inbox.put(payload)
                 elif payload.startswith(CHUNK_PREFIX):
                     self._inbox.put(payload)
-                elif payload.startswith(b'{"t": "reject"'):
+                elif addr == self.peer and payload.startswith(b'{"t": "reject"'):
+                    # Only from the host: anyone else's reject would end the join.
                     # Re-verify it is ACTUALLY a reject before admitting it. A
                     # loose startswith is bypassable: json is last-key-wins, so
                     # b'{"t": "reject", "t": "start"}' passes the prefix yet

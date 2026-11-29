@@ -16,6 +16,7 @@ window, which drops the join before a chunk is sent.
     python tools/bulk_seal_transfer_test.py
 """
 import hashlib
+import json
 import os
 import socket
 import sys
@@ -99,7 +100,7 @@ def _transfer(mode, key, blob_path):
     start = time.perf_counter()
     if ok:
         with open(ios["host"].in_path, "a", encoding="utf-8") as fh:
-            fh.write('{"cmd":"start","save":"%s"}\n' % blob_path)
+            fh.write(json.dumps({"cmd": "start", "save": blob_path}) + "\n")
         ok = lobby._wait_until(
             lambda: any(e.get("type") == "save_ready" for e in lobby._read_events(ios["joiner"].out_path)),
             timeout=60)

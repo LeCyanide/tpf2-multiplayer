@@ -739,10 +739,13 @@ def _mask_ipv6(text):
                 return raw
             port = tail
         if addr.ipv4_mapped is not None or addr.is_loopback or addr.is_link_local \
-                or addr.is_private or addr.is_unspecified:
+                or (addr.is_private and not (addr.sixtofour or addr.teredo)) or addr.is_unspecified:
             return raw
         groups = addr.exploded.split(":")
-        shown = ":".join((g.lstrip("0") or "0") for g in groups[:3]) + "::x"
+        # Python calls 6to4 and Teredo private, but both carry the public IPv4:
+        # keep only two groups of those so it stays hidden.
+        keep = 2 if addr.sixtofour or addr.teredo else 3
+        shown = ":".join((g.lstrip("0") or "0") for g in groups[:keep]) + "::x"
         return shown if port is None else shown + ":" + port
 
     return _IPV6_RE.sub(repl, text)

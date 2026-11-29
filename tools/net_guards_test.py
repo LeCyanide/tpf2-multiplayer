@@ -81,6 +81,10 @@ check("a public IPv6 in an observe/connect line is masked",
 check("a Steam ID in a connection line is masked",
       "76561198000000000" not in masked and "76561197960265729" not in masked and "7656119xxxxxx" in masked, masked)
 check("a public IPv4 in the same line is still masked", "203.0.113.9" not in masked and "203.0.113.x" in masked, masked)
+for addr, secret in (("2002:5db8:d822::1", "d822"),
+                     ("2001:0:4136:e378:8000:63bf:3fff:fdd2", "3fff:fdd2")):
+    check("the IPv4 carried inside a 6to4 or Teredo address is masked",
+          secret not in lobby.redact(f"[observe] v6=[{addr}]:29471"))
 check("loopback and a private address are left as written",
       lobby.redact("[connect] CONNECTED peer=127.0.0.1:29471 lan 192.168.0.10 fe80::1")
       == "[connect] CONNECTED peer=127.0.0.1:29471 lan 192.168.0.10 fe80::1")

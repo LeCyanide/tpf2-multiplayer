@@ -1,11 +1,11 @@
 """A sealed punch session only moves its peer address on a proven frame.
 
 CONNECTED carries no proof, and the plaintext carve-outs of a sealed session
-(save chunks b"NPF1..." and the host's "wrong password" reject) are accepted
-from anyone. All three used to set the session's peer to their sender, so one
-spoofed datagram redirected every later sealed frame to it. Now they are still
-delivered where they were, but only a sealed/signed frame (or the handshake)
-moves the peer.
+(save chunks b"NPF1..." and the host's "wrong password" reject) prove nothing.
+All three used to set the session's peer to their sender, so one spoofed
+datagram redirected every later sealed frame to it. Now only a sealed/signed
+frame (or the handshake) moves the peer, and a reject is taken from the peer
+only: anyone else's would end the join.
 
     python tools/punch_peer_lock_test.py
 """
@@ -65,10 +65,13 @@ if a and b:
     delivered = b.recv(timeout=1)
     check("a plain save chunk is still delivered", delivered == punch.CHUNK_PREFIX + b"junk", repr(delivered))
     check("...and does not move the peer", b.peer == real, f"{b.peer} vs {real}")
-    evil.sendto(punch._pack(punch.TYPE_DATA, b'{"t": "reject", "reason": "x"}'), ("127.0.0.1", pb))
+    reject = punch._pack(punch.TYPE_DATA, b'{"t": "reject", "reason": "x"}')
+    evil.sendto(reject, ("127.0.0.1", pb))
     rej = b.recv(timeout=1)
-    check("a plain reject is still delivered", rej is not None and rej.startswith(b'{"t": "reject"'), repr(rej))
-    check("...but does not move the peer", b.peer == real, f"{b.peer} vs {real}")
+    check("a stranger's reject is dropped", rej is None, repr(rej))
+    a.sock.sendto(reject, ("127.0.0.1", pb))
+    rej = b.recv(timeout=1)
+    check("the peer's own reject is delivered", rej is not None and rej.startswith(b'{"t": "reject"'), repr(rej))
     a.send(b"still")
     check("sealed data still flows from the real peer", b.recv(timeout=2) == b"still" and b.peer == real)
     evil.close()
