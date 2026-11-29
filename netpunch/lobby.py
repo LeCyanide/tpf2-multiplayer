@@ -7178,13 +7178,17 @@ def cmd_join(args):
     # Star model: the host is open, so we simply DIAL its v4 candidates. This
     # reuses connect.py's race (role='dial', v4 only -> single socket).
     sock = open_socket(args.local_port, socket.AF_INET)
+    # The panel starts a joiner with --local-port 0. The socket then binds an
+    # ephemeral port, and that is the port other players on this LAN can dial.
+    # Advertising the requested 0 makes every LAN candidate "ip:0".
+    bound_port = sock.getsockname()[1] or args.local_port
     # Mesh: learn our OWN public mapping on this same socket first (STUN, no
     # UPnP), so the host can hand the other joiners a code that punches us.
     profile_code = None
     prof = None
     tunnel = _steam_tunnel(args)
     if tunnel.available:
-        tunnel.hello(sock.getsockname()[1])
+        tunnel.hello(bound_port)
     steam_ep = None
     if steam_only:
         fail = None
@@ -7217,7 +7221,7 @@ def cmd_join(args):
     if not getattr(args, "no_mesh", False):
         try:
             from observe import observe
-            prof = observe(args.local_port, sock=sock, do_upnp=False)
+            prof = observe(bound_port, sock=sock, do_upnp=False)
             MY_TCP_ADDRS[0] = _profile_ips(prof)       # offered to a host reached through Steam
             if tunnel.available:
                 prof["candidates"]["steam"] = tunnel.id   # the knock tells the host to open our Steam session
@@ -7249,7 +7253,7 @@ def cmd_join(args):
         knock = _RendezvousKnock(rv_url, peer["secret"], args.password or "", profile_code, _log,
                                  sock=sock, late=late_targets)
     try:
-        conn = race(sock, peer, "dial", args.local_port, args.timeout,
+        conn = race(sock, peer, "dial", bound_port, args.timeout,
                     my_has_v6=False, mine=prof, late_targets=late_targets)
     finally:
         if knock is not None:
