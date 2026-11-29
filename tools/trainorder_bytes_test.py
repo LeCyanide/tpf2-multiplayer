@@ -44,7 +44,8 @@ expect_resume = byte_array("TRAINORDER_EXPECT_RESUME")
 assert len(expect) == steal, f"TRAINORDER_EXPECT is {len(expect)} bytes, steal is {steal}"
 assert resume > hook + steal, "the relay must resume PAST the engine's shuffle"
 
-game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe")
+import gamedir
+game = Path(gamedir.game_dir()) / "TransportFever2.exe"
 pe = pefile.PE(str(game), fast_load=True)
 assert pe.FILE_HEADER.TimeDateStamp == 0x675ABCC6, "not the build these RVAs were measured on"
 

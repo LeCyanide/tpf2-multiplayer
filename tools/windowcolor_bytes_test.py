@@ -49,7 +49,8 @@ for flag in ("windowcolor", "iconcolor"):
 assert "InstallWindowColor();" in source and "InstallStationLabelColor();" in source
 assert "memcpy((void*)(at + 1), &r32, 4)" in source  # station label keeps the CALL
 
-game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe")
+import gamedir
+game = Path(gamedir.game_dir()) / "TransportFever2.exe"
 pe = pefile.PE(str(game), fast_load=True)
 assert pe.FILE_HEADER.TimeDateStamp == 0x675ABCC6, "not the measured build"
 text = next(s for s in pe.sections if s.Name.rstrip(b"\0") == b"\x2etext" or s.Name.rstrip(b"\0") == b".text")

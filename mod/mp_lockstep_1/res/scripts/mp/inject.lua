@@ -218,10 +218,17 @@ function CM.pollInject()
 				CM.healNodeAt(tonumber(w[2]) or 0, tonumber(w[3]) or 0, "manual")
 
 			elseif o == "EVAL" then
-				-- Diagnostic probe: run a chunk from the inject file, log the
-				-- result. Exists so questions like "is the frozen mouth node in
-				-- node2StreetEdgeMap on B?" cost one file append, not a rebuild
-				-- cycle. loadstring may be sandboxed away; fail loudly then.
+				-- Diagnostic probe: run a chunk from THIS machine's inject file.
+				-- Peer traffic is a different file (tpf2_events_<letter>.txt) and
+				-- onLine has no EVAL arm, so another player's frames cannot reach
+				-- this branch. Off unless eval_debug=1 in tpf2_slice.cfg
+				-- (CM.cfgFlag, the same local switches as watch_trains). A shipped
+				-- copy does not run appended Lua. loadstring may be sandboxed
+				-- away; fail loudly then.
+				if not (CM.cfgFlag and CM.cfgFlag("eval_debug", false)) then
+					log("EVAL ignored: local diagnostic chunks are off (eval_debug=1 in tpf2_slice.cfg)")
+					return
+				end
 				local chunk = line:sub(6)
 				local fn, cerr = (loadstring or load)(chunk)
 				if fn then

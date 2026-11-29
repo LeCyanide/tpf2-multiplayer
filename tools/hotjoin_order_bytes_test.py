@@ -23,26 +23,58 @@ source = slice_source(repo)
 relay = (repo / "native/src/hotjoinrelay_slice.asm").read_text(encoding="utf-8")
 
 sites = re.findall(r'\{ "([\w-]+)",\s*(0x[0-9a-f]+), (\d+), \{ ([^}]*) \}, (\d+), (\w+), &(\w+) \}', source)
-assert [s[0] for s in sites] == ["candidates", "departures", "arrivals", "idle", "capacity", "freed-ids", "step"], sites
-
-game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe")
-pe = pefile.PE(str(game), fast_load=True)
-assert pe.FILE_HEADER.TimeDateStamp == 0x675ABCC6, "not the build these RVAs were measured on"
-BASE = pe.OPTIONAL_HEADER.ImageBase
-md = Cs(CS_ARCH_X86, CS_MODE_64)
-md.detail = True
+assert [s[0] for s in sites] == ["candidates", "departures", "arrivals", "idle", "capacity", "freed-ids", "step", "vehstop", "unload"], sites
 
 # function ranges (the three functions the sites live in) for the branch-into check
 FUNCS = {"candidates": (0x9279f0, 0x928000), "departures": (0xa7c920, 0xa7cb00), "arrivals": (0xa59450, 0xa59b00), "idle": (0xa86760, 0xa86c80),
          "capacity": (0x2122fd0, 0x2123800),
          "freed-ids": (0x23de130, 0x23de600),
-         "step": (0x23e1850, 0x23e1d00)}
-VECTOR = {"candidates": "[rbp-71h]", "departures": "[rbx+78h+28h]", "arrivals": "[rbx+78h+68h]", "idle": "[r13+18h]", "capacity": "[r13+120h]", "freed-ids": "[r12]", "step": "[rbx+60h]"}
+         "step": (0x23e1850, 0x23e1d00),
+         # SimEntityAtTerminalSystem::Update through the per-cargo site the RE
+         # note still places in this function (docs/re/TERMINAL_WAIT_ORDER.md).
+         "vehstop": (0xa81810, 0xa83000),
+         # SimEntityAtVehicleSystem::Update; the next documented system is idle.
+         "unload": (0xa85460, 0xa86760)}
+VECTOR = {"candidates": "[rbp-71h]", "departures": "[rbx+78h+28h]", "arrivals": "[rbx+78h+68h]", "idle": "[r13+18h]", "capacity": "[r13+120h]", "freed-ids": "[r12]", "step": "[rbx+60h]",
+          "vehstop": "[rax]", "unload": "[rbx]"}
 STOLEN_ASM = {"candidates": ["mov dword ptr [rbp-79h], 1"], "departures": ["lea rdx, [rsp+28h]"], "arrivals": ["lea rdx, [rsp+68h]"],
               "idle": ["mov rdx, qword ptr [r13+20h]", "sub rdx, qword ptr [r13+18h]"],
               "capacity": ["mov rdi, qword ptr [r13+120h]"],
               "freed-ids": ["mov rax, qword ptr [r12]", "mov rdx, qword ptr [rax+8]"],
-              "step": ["push rdi", "push r12", "push r15"]}
+              "step": ["push rdi", "push r12", "push r15"],
+              "vehstop": ["mov qword ptr [rbp+88h], rax"],
+              "unload": ["mov r8, qword ptr [rsp+48h]"]}
+WANT = {"candidates": ["mov dword ptr [rbp - 0x79], 1"], "departures": ["lea rdx, [rsp + 0x28]"],
+        "arrivals": ["lea rdx, [rsp + 0x68]"],
+        "idle": ["mov rdx, qword ptr [r13 + 0x20]", "sub rdx, qword ptr [r13 + 0x18]"],
+        "capacity": ["mov rdi, qword ptr [r13 + 0x120]"],
+        "freed-ids": ["mov rax, qword ptr [r12]", "mov rdx, qword ptr [rax + 8]"],
+        "step": ["push rdi", "push r12", "push r15"],
+        "vehstop": ["mov qword ptr [rbp + 0x88], rax"],
+        "unload": ["mov r8, qword ptr [rsp + 0x48]"]}
+
+# The relay text and the bytes named in the .inl agree with each other. This
+# does not need the game binary; the loop below checks those bytes are still
+# in TransportFever2.exe.
+md_src = Cs(CS_ARCH_X86, CS_MODE_64)
+for idx, (name, _rva_s, steal_s, expect_s, elen_s, relay_name, resume) in enumerate(sites):
+    steal, elen = int(steal_s), int(elen_s)
+    expect = bytes(int(b, 16) for b in re.findall(r"0x[0-9A-Fa-f]{2}", expect_s))
+    assert len(expect) == elen, name
+    body = re.search(rf"{relay_name} PROC(.*?){relay_name} ENDP", relay, re.S)[1]
+    lines = [re.sub(r"\s+", " ", l.split(";")[0].strip()) for l in body.splitlines()]
+    lines = [l for l in lines if l]
+    assert lines == [f"HotJoinBody {idx}, {VECTOR[name]}", *STOLEN_ASM[name], f"jmp qword ptr [{resume}]"], (name, lines)
+    stolen_src = [f"{i.mnemonic} {i.op_str}".strip() for i in md_src.disasm(expect[:steal], 0)]
+    assert stolen_src == WANT[name], (name, stolen_src)
+
+import gamedir
+game = Path(gamedir.game_dir()) / "TransportFever2.exe"
+pe = pefile.PE(str(game), fast_load=True)
+assert pe.FILE_HEADER.TimeDateStamp == 0x675ABCC6, "not the build these RVAs were measured on"
+BASE = pe.OPTIONAL_HEADER.ImageBase
+md = Cs(CS_ARCH_X86, CS_MODE_64)
+md.detail = True
 
 for idx, (name, rva_s, steal_s, expect_s, elen_s, relay_name, resume) in enumerate(sites):
     rva, steal, elen = int(rva_s, 16), int(steal_s), int(elen_s)
@@ -65,13 +97,7 @@ for idx, (name, rva_s, steal_s, expect_s, elen_s, relay_name, resume) in enumera
     lines = [l for l in lines if l]
     assert lines == [f"HotJoinBody {idx}, {VECTOR[name]}", *STOLEN_ASM[name], f"jmp qword ptr [{resume}]"], (name, lines)
     stolen = [f"{i.mnemonic} {i.op_str}" for i in insns[:n]]
-    want = {"candidates": ["mov dword ptr [rbp - 0x79], 1"], "departures": ["lea rdx, [rsp + 0x28]"],
-            "arrivals": ["lea rdx, [rsp + 0x68]"],
-            "idle": ["mov rdx, qword ptr [r13 + 0x20]", "sub rdx, qword ptr [r13 + 0x18]"],
-            "capacity": ["mov rdi, qword ptr [r13 + 0x120]"],
-            "freed-ids": ["mov rax, qword ptr [r12]", "mov rdx, qword ptr [rax + 8]"],
-            "step": ["push rdi", "push r12", "push r15"]}[name]
-    assert stolen == want, (name, stolen)
+    assert stolen == WANT[name], (name, stolen)
     # nothing in the function jumps into the middle of the steal
     lo, hi = FUNCS[name]
     code = pe.get_data(lo, hi - lo)
@@ -113,6 +139,15 @@ for idx, (name, rva_s, steal_s, expect_s, elen_s, relay_name, resume) in enumera
     elif name == "candidates":
         # call 0x23827c0 ; mov rcx,[rbp-0x69] ; mov rdx,[rbp-0x71]  (end, begin)
         assert "qword ptr [rbp - 0x69]" in text and "qword ptr [rbp - 0x71]" in text, text
+    elif name == "vehstop":
+        # the lookup (0xad5550) just returned the vector in rax; the stolen
+        # instruction stores that pointer. Nothing may branch into the steal.
+        prev = list(md.disasm(pe.get_data(rva - 5, 5), BASE + rva - 5))
+        assert len(prev) == 1 and prev[0].mnemonic == "call" and prev[0].operands[0].imm - BASE == 0xad5550, text
+    elif name == "unload":
+        # documented je at 0xa85a76 targets the hook start, not its middle
+        branch = list(md.disasm(pe.get_data(0xa85a76, 6), BASE + 0xa85a76))[0]
+        assert branch.mnemonic == "je" and branch.operands[0].imm - BASE == rva, branch
     else:
         assert after[0].mnemonic == "mov" and after[0].op_str == "rcx, qword ptr [rcx + 0x10]", text
         assert after[1].mnemonic == "call", text

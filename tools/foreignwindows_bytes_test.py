@@ -45,7 +45,8 @@ assert 'FlagsSayOff("foreignwindows")' in source, "the install no longer consult
 assert "InstallForeignWindows();" in source, "InstallForeignWindows is never called"
 assert len(jbytes) == 6 and jbytes[0] == 0x0F and jbytes[1] == 0x85, "not a 6-byte jne"
 
-game = Path(r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe")
+import gamedir
+game = Path(gamedir.game_dir()) / "TransportFever2.exe"
 pe = pefile.PE(str(game), fast_load=True)
 assert pe.FILE_HEADER.TimeDateStamp == 0x675ABCC6, "not the build these RVAs were measured on"
 

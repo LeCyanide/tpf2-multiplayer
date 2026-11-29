@@ -2,7 +2,8 @@
 # Produces organized text dumps for reverse-engineering work (Ghidra/x64dbg prep).
 import re, os, collections
 
-EXE = r"C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\TransportFever2.exe"
+import os, sys; sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")); import gamedir
+EXE = os.path.join(gamedir.game_dir(), "TransportFever2.exe")
 OUT = os.path.dirname(os.path.abspath(__file__))
 
 print("reading exe...")

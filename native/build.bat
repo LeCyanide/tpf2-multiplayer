@@ -5,9 +5,7 @@ REM   slice   tpf2_slice.dll             the command-capture hooks (slice_hook.c
 REM                                      deferrelay_slice.asm: its suppress path is
 REM                                      generic, so it serves every hooked function
 REM                                      whose return value the call site discards)
-REM   menu    tpf2_menu.dll              the Vulkan-overlay Multiplayer panel (menu_hook.cpp);
-REM                                      also copied to the game dir when nothing holds
-REM                                      it open
+REM   menu    tpf2_menu.dll              the Vulkan-overlay Multiplayer panel (menu_hook.cpp)
 REM   proxy   alut.dll, tpf2_bridge_mp.dll   the export-forwarding proxy that loads us
 REM                                      before the exe entry point, and the bridge
 REM                                      (identity, relay socket, fractional speed,
@@ -92,12 +90,6 @@ exit /b 0
 %CC% /utf-8 /c src\menu_hook.cpp /Fo:out\menu_hook.obj                               || exit /b 1
 ml64 /nologo /c /Fo out\gameuirelay_menu.obj src\gameuirelay.asm                     || exit /b 1
 link /nologo /DLL /OUT:out\tpf2_menu%SFX%.dll out\hook_menu.obj out\menu_hook.obj out\native_io.obj out\native_control.obj out\gameuirelay_menu.obj user32.lib gdi32.lib advapi32.lib || exit /b 1
-REM Deploy to where the proxy loads it from. Non-fatal: a running game holds the
-REM dll open, and the copy is simply skipped -- redeploy after the relaunch.
-if "%TPF2_BUILD_NO_DEPLOY%"=="1" exit /b 0
-set "GAMEDEST=C:\Program Files (x86)\Steam\steamapps\common\Transport Fever 2\tpf2_menu.dll"
-if defined TPF2MP_NO_DEPLOY exit /b 0
-copy /y "out\tpf2_menu%SFX%.dll" "%GAMEDEST%" >nul 2>&1 && (echo deployed to the game dir) || (echo game-dir deploy skipped: dll locked by a running game -- close it and rerun build.bat menu)
 exit /b 0
 
 :proxy

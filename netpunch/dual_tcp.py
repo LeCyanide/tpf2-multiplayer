@@ -37,6 +37,7 @@ import sys
 import struct
 import threading
 import time
+from seal import NONCE_LEN
 
 LINK_MAGIC = b"TPF2LINK1"
 INJECT_MAGIC = b"TPF2DUAL"
@@ -260,8 +261,8 @@ class DualSocket:
 
     # -- links ------------------------------------------------------------------
     def _note(self, addr, frame, path):
-        if self.enabled and len(frame) >= MAGIC_LEN + 1 + 8:
-            self.stats.arrival(self.key_of(addr), frame[MAGIC_LEN + 1:MAGIC_LEN + 9], path)
+        if self.enabled and len(frame) >= MAGIC_LEN + 1 + NONCE_LEN:
+            self.stats.arrival(self.key_of(addr), frame[MAGIC_LEN + 1:MAGIC_LEN + 1 + NONCE_LEN], path)
 
     def inject(self, addr, frame):
         try:

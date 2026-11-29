@@ -10,8 +10,7 @@ from pathlib import Path
 from lupa.lua52 import LuaRuntime
 
 ROOT = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
-    r"C:\Program Files (x86)\Steam\steamapps\workshop\content\1066780\1954591986"
-)
+    __import__("gamedir").workshop_dir()) / "1954591986"
 
 
 def runtime(wall):

@@ -53,6 +53,7 @@ TYPE_CONNECTED = b"C"               # payload = our token (informational)
 TYPE_KEEPALIVE = b"K"              # payload = our token
 TYPE_DATA = b"D"                     # payload = application bytes
 TYPE_KEYX = b"X"                     # payload = a Steam-code key exchange message (steamkey.py)
+TYPE_HS = b"P"                       # payload = a joiner's join handshake, sealed with the BASE key (seal.Gate)
 TYPE_EDATA = b"E"                    # payload = sealed application bytes (seal.py)
 # The 4-byte tag a save chunk starts with (lobby.CHUNK_MAGIC). Duplicated here
 # rather than imported because punch.py is the lower layer -- lobby imports it,
@@ -303,7 +304,8 @@ class Connection:
                     self._inbox.put(payload)
                 elif payload.startswith(CHUNK_PREFIX):
                     self._inbox.put(payload)
-                elif payload.startswith(b'{"t": "reject"'):
+                elif addr == self.peer and payload.startswith(b'{"t": "reject"'):
+                    # Only from the host: anyone else's reject would end the join.
                     # Re-verify it is ACTUALLY a reject before admitting it. A
                     # loose startswith is bypassable: json is last-key-wins, so
                     # b'{"t": "reject", "t": "start"}' passes the prefix yet

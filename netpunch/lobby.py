@@ -130,10 +130,15 @@ is the star's centre (frames, chat, roster, save fan-out) and the master-server
 announcer, but NOT a player. The oldest connected joiner is the LEADER: the
 roster names it as ``host`` and carries ``relay: true``. Every roster carries a
 sticky ``letters`` map (name -> origin letter; a relay gives a to the first
-joiner ever, a game host keeps a; never reused while the lobby lives), so the menu DLL gives the leader the host role
-(START GAME, the hot-join sync save) and every bridge keeps its letter across
-leader changes. The leader UPLOADS its save to the relay (the client-side
-``start`` command drives a _HostSaveTransfer at the relay); the relay stores it
+joiner ever, a game host keeps a). A letter stays with a player who is
+connected, so a rename or a leader change never renumbers anyone. The menu
+and the bridge only accept a..z then aa..zz (702 names); once that pool is
+full, a letter whose player has left can go to someone new, and a join is
+rejected instead of stalling the relay when every letter is still in use.
+The menu DLL gives the leader the host role (START GAME, the hot-join sync
+save) and every bridge keeps its letter across leader changes. The leader
+UPLOADS its save to the relay (the client-side ``start`` command drives a
+_HostSaveTransfer at the relay); the relay stores it
 as its own incoming_save.* and pushes it to every peer that has not started,
 then broadcasts ``start``. The leader accepts that start because it uploaded.
 
@@ -167,6 +172,7 @@ import collections
 import hashlib
 import secrets
 import itertools
+import ipaddress
 import json
 import os
 import re
@@ -185,10 +191,10 @@ import time
 # Reuse the transport verbatim -- do NOT reinvent the framing/handshake.
 from punch import (
     DEFAULT_PORT, TYPE_HELLO, TYPE_ACK, TYPE_CONNECTED, TYPE_KEEPALIVE,
-    TYPE_DATA, TYPE_EDATA, TYPE_ADATA, TYPE_KEYX, TOKEN_LEN, _pack, _unpack, open_socket,
+    TYPE_DATA, TYPE_EDATA, TYPE_ADATA, TYPE_KEYX, TYPE_HS, TOKEN_LEN, _pack, _unpack, open_socket,
     CHUNK_PREFIX,
 )
-from seal import Sealer, derive_key, SECRET_LEN
+from seal import Sealer, Gate, derive_key, session_key, hkdf, hello, epoch_from, SECRET_LEN, EPOCH_LEN
 import modshare                     # share the mods a save needs (mod zips ride the save transfer)
 import steamtunnel                  # Steam's own networking as a transport (native/src/steam_tunnel.cpp), 2026-09-21
 import steamkey                     # the session secret over Steam when the join code is only a Steam ID, 2026-09-22
@@ -692,29 +698,90 @@ def _boost_socket_buffers(sock):
 # lines are the same peer. Set TPF2MP_LOG_IPS=1 when you genuinely need the full
 # address to debug a NAT problem.
 _IPV4_RE = re.compile(r"\b(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})\b")
+# A run of hex and colons. Connection lines print IPv6 as the address alone
+# ([2001:db8::1]:port) and as peer_str, which glues the port on (2001:db8::1:29471).
+_IPV6_RE = re.compile(r"(?i)(?<![0-9a-f:])([0-9a-f:]{3,})(?![0-9a-f:.])")
+# SteamID64 of an individual account: 76561197960265728 + account id (< 2^32).
+_STEAM_RE = re.compile(r"\b(7656119\d{10})\b")
+_STEAM_BASE = 76561197960265728
 _SHOW_IPS = os.environ.get("TPF2MP_LOG_IPS", "") == "1"
 
 
-def redact(text):
-    """Mask the host part of every IPv4 address in ``text``.
+def _ipv4_public(head):
+    if head.startswith(("127.", "10.", "192.168.")) or head.startswith("169.254."):
+        return False
+    if head.startswith("172."):
+        second = int(head.split(".")[1] or 0)
+        if 16 <= second <= 31:
+            return False
+    return True
 
-    Loopback and the RFC1918 ranges are left alone -- 127.0.0.1 and 192.168.x.y
+
+def _mask_ipv6(text):
+    """Mask a public IPv6 address, keeping its /48 so two peers stay distinct.
+
+    Loopback, link-local and unique-local addresses are left as written.
+    """
+    def repl(m):
+        raw = m.group(1)
+        if raw.count(":") < 2:
+            return raw
+        port = None
+        try:
+            addr = ipaddress.IPv6Address(raw)
+        except ValueError:
+            head, sep, tail = raw.rpartition(":")
+            if not (sep and tail.isdigit() and int(tail) < 65536 and head.count(":") >= 2):
+                return raw
+            try:
+                addr = ipaddress.IPv6Address(head)
+            except ValueError:
+                return raw
+            port = tail
+        if addr.ipv4_mapped is not None or addr.is_loopback or addr.is_link_local \
+                or (addr.is_private and not (addr.sixtofour or addr.teredo)) or addr.is_unspecified:
+            return raw
+        groups = addr.exploded.split(":")
+        # Python calls 6to4 and Teredo private, but both carry the public IPv4:
+        # keep only two groups of those so it stays hidden.
+        keep = 2 if addr.sixtofour or addr.teredo else 3
+        shown = ":".join((g.lstrip("0") or "0") for g in groups[:keep]) + "::x"
+        return shown if port is None else shown + ":" + port
+
+    return _IPV6_RE.sub(repl, text)
+
+
+def _mask_steam(text):
+    """Mask a SteamID64. The id is public on a profile page, and it is still a
+    person's handle in a log that gets pasted into a bug report."""
+    def repl(m):
+        s = m.group(1)
+        v = int(s)
+        if not (_STEAM_BASE < v < _STEAM_BASE + (1 << 32)):
+            return s
+        return s[:7] + "xxxxxx" + s[-4:]
+
+    return _STEAM_RE.sub(repl, text)
+
+
+def redact(text):
+    """Mask public IPv4, public IPv6 and SteamIDs in ``text``.
+
+    Loopback and the private ranges are left alone -- 127.0.0.1 and 192.168.x.y
     identify nobody, and masking them makes local debugging harder for no gain.
+    Set TPF2MP_LOG_IPS=1 to keep every address and Steam ID in full.
     """
     if _SHOW_IPS:
         return text
+    text = _mask_ipv6(str(text))
 
     def mask(m):
         head = m.group(1)
-        if head.startswith(("127.", "10.", "192.168.")) or head.startswith("169.254."):
+        if not _ipv4_public(head):
             return m.group(0)
-        if head.startswith("172."):
-            second = int(head.split(".")[1] or 0)
-            if 16 <= second <= 31:
-                return m.group(0)
         return head + ".x"
 
-    return _IPV4_RE.sub(mask, str(text))
+    return _mask_steam(_IPV4_RE.sub(mask, text))
 
 
 _log_sinks = []       # callables(line): the log forwarder taps every line
@@ -987,6 +1054,7 @@ class LobbyIO:
 # reject so a joiner learns why it is being ignored.
 # --------------------------------------------------------------------------- #
 SEAL = [None]               # the process-wide seal.Sealer, or None (plaintext)
+GATE = [None]               # HOST: the seal.Gate that admits joiners to this run's session key
 # Send bulk save chunks AUTHENTICATED-ONLY (type A) instead of sealed (type E).
 #
 # OFF, because it is the one behavioural difference between the build that
@@ -1066,8 +1134,8 @@ def _pack_data(payload, bulk=False):
 # acked, sync_state every 0.25 s. Nothing here retransmits.
 FRAG_MAGIC = b"F"           # '{' JSON, 'N' chunk, 'g' game, 'r' relay envelope, 'F' fragment
 FRAG_HEADER = struct.Struct("!III")
-FRAG_DATA = 1300            # payload bytes per fragment: 1300 + 13 + seal 24 + NP1 5
-                            # = 1342, under the 1400 B VPN MTU (see CHUNK_DATA)
+FRAG_DATA = 1300            # payload bytes per fragment: 1300 + 13 + seal 36 + NP1 5
+                            # = 1354, under the 1400 B VPN MTU (see CHUNK_DATA)
 FRAG_MAX_COUNT = 8192       # fragments one message may have (~10 MB): a peer claiming 2^32 kept one
                             # entry growing for as long as it sent (each piece refreshed its TTL)
 FRAG_TTL = 15.0             # a message none of whose fragments arrived for this long is abandoned
@@ -3768,13 +3836,13 @@ def _clear_stale_incoming(directory, log=_log):
 # --------------------------------------------------------------------------- #
 # PUBLISH: the OpenTTD-style public list (netpunch/masterserver.py)
 # --------------------------------------------------------------------------- #
-LOBBY_VERSION = "0.7.1.5"
+LOBBY_VERSION = "0.7.1.100"     # this fork: the encryption and join handshake changed the wire
 # The release this lobby ships in (installer/VERSION). A release that changes
 # nothing on the wire keeps LOBBY_VERSION (0.7.1.6 still speaks 0.7.1.5), so
 # a mismatch message names releases: a 0.7.1.6 player told "you have 0.7.1.5"
 # thought the message was wrong and missed that the OTHER side was out of date.
 # The join, welcome and roster carry it as "release"; the gate stays LOBBY_VERSION.
-RELEASE_VERSION = "0.7.1.7"
+RELEASE_VERSION = "0.7.1.100"
 VERSION_MISMATCH = "Multiplayer version mismatch"
 
 
@@ -3932,7 +4000,7 @@ def _rv_tag(secret):
 
 def _rv_sealer(secret, password):
     # its own Sealer (own replay window) under a key separate from the session's
-    return Sealer(hashlib.sha256(derive_key(secret, password or "") + b"|rendezvous").digest())
+    return Sealer(hkdf(derive_key(secret, password or ""), b"tpf2mp-rendezvous-v2"))
 
 
 def _steam_tunnel(args):
@@ -4155,12 +4223,86 @@ class _RendezvousKnock:
 # --------------------------------------------------------------------------- #
 # HOST: single socket, N peers, authority for roster + chat relay
 # --------------------------------------------------------------------------- #
+# a..z, then aa..zz. originName() (menu_hook.cpp / lobby_linux.cpp OriginName)
+# writes into a 2-character buffer and the bridge accepts [a-z]{1,2} only, so
+# this is the whole alphabet those clients can use. 26 + 26*26 = 702. The
+# formula's `% 26` makes index 702 repeat "aa"; a search that keeps going
+# until it sees a new letter never returns.
+ORIGIN_LETTER_COUNT = 26 + 26 * 26
+ORIGIN_LETTERS_FULL = "lobby full: all {n} player letters (a..zz) are in use; a connected player has to leave first"
+
+
+def origin_letters_full_reason():
+    """The reject text a joiner is shown when no origin letter can be given."""
+    return ORIGIN_LETTERS_FULL.format(n=ORIGIN_LETTER_COUNT)
+
+
+class OriginLettersExhausted(Exception):
+    """Every usable origin letter is held by a player still in the lobby."""
+
+    def __init__(self, name):
+        super().__init__(name)
+        self.name = name
+
+
 def _origin_letter(idx):
-    """a..z, then aa, ab, ... -- the same sequence the menu DLL's originName() uses."""
+    """a..z, then aa, ab, ... zz -- the same sequence the menu DLL's originName() uses.
+
+    Only defined for ``0 <= idx < ORIGIN_LETTER_COUNT``. Past that the menu
+    formula repeats from aa, so callers stop at the count instead of walking
+    until a letter looks new.
+    """
     if idx < 26:
         return chr(97 + idx)
     idx -= 26
     return chr(97 + (idx // 26) % 26) + chr(97 + idx % 26)
+
+
+def _take_origin_letter(name, letters, live, reserved=()):
+    """Assign ``name`` a letter in ``letters`` (mutated). Return ``(letter, released)``.
+
+    A name already in the map keeps its letter (``released`` is empty).
+    Otherwise the lowest letter nobody holds. ``reserved`` (a game host's
+    ``a``) is never handed out. When all ``ORIGIN_LETTER_COUNT`` letters are
+    taken, the lowest one whose holders are all outside ``live`` is reused
+    and those holders are dropped -- a connected player is never renumbered.
+    Raises :class:`OriginLettersExhausted` when every usable letter is held
+    by someone in ``live``. The search is bounded: it does not walk indexes
+    forever, which is what hung a relay once 702 names had been remembered
+    (``_origin_letter`` repeats after that).
+    """
+    if name in letters:
+        return letters[name], []
+    reserved = set(reserved)
+    live = set(live)
+    holders = {}
+    for held_name, letter in letters.items():
+        holders.setdefault(letter, []).append(held_name)
+    chosen = None
+    for i in range(ORIGIN_LETTER_COUNT):
+        cand = _origin_letter(i)
+        if cand in reserved or holders.get(cand):
+            continue
+        chosen = cand
+        break
+    released = []
+    if chosen is None:
+        for i in range(ORIGIN_LETTER_COUNT):
+            cand = _origin_letter(i)
+            if cand in reserved:
+                continue
+            who = holders.get(cand) or []
+            if who and all(n not in live for n in who):
+                chosen = cand
+                released = list(who)
+                break
+    if chosen is None:
+        raise OriginLettersExhausted(name)
+    for n in released:
+        if letters.get(n) == chosen:
+            del letters[n]
+    letters[name] = chosen
+    return chosen, released
 
 
 class _PeerConn:
@@ -4287,30 +4429,45 @@ def run_host(sock, my_name, io, code=None, stop=None, drop_after=DROP_AFTER,
         a = leader_addr()
         return peers[a]["name"] if a is not None else ""
 
+    def persist_letters():
+        if not relay_only:
+            return
+        try:
+            with open(letters_path, "w", encoding="utf-8") as f:
+                json.dump(letters, f)
+        except OSError:
+            pass
+
     def letter_for(name):
         """A player's origin letter, fixed the first time the lobby sees them.
+
         A game host is 'a'; joiners take the lowest letter never handed out, so
         nobody is renumbered while the game runs. Letters used to be positions
         in the sorted roster: a joiner whose name sorted first moved everyone
         after it to another letter mid-game, and the worlds desynced
-        (2026-09-26)."""
+        (2026-09-26).
+
+        The alphabet is 702 names (a..zz). A dedicated relay remembers every
+        name it has ever seen, so the old search -- walk ``_origin_letter``
+        until one was not in use -- spun forever once those 702 were taken,
+        and the host loop never served another packet. A letter whose owner
+        is not connected is reused at that point. If every letter is held by
+        someone still here, :class:`OriginLettersExhausted` is raised and the
+        join is rejected.
+        """
         if not relay_only and name == host_name:
             return "a"
-        if name not in letters:
-            used = set(letters.values())
-            if not relay_only:
-                used.add("a")
-            i = 0
-            while _origin_letter(i) in used:
-                i += 1
-            letters[name] = _origin_letter(i)
-            if relay_only:
-                try:
-                    with open(letters_path, "w", encoding="utf-8") as f:
-                        json.dump(letters, f)
-                except OSError:
-                    pass
-        return letters[name]
+        had = name in letters
+        letter, released = _take_origin_letter(
+            name, letters, [p["name"] for p in peers.values()],
+            () if relay_only else ("a",))
+        if relay_only and (not had or released):
+            persist_letters()
+        if released:
+            who = "relay" if relay_only else "host"
+            log(f"[{who}] origin letter {letter!r} reused for {name!r} "
+                f"(released from {', '.join(released)}, not connected)")
+        return letter
 
     def roster_letters():
         names = [p["name"] for p in peers.values()] + ([] if relay_only else [host_name])
@@ -4751,12 +4908,7 @@ def run_host(sock, my_name, io, code=None, stop=None, drop_after=DROP_AFTER,
             new_name = peers[addr]["name"]
             if new_name != old_name and old_name in letters and new_name not in letters:
                 letters[new_name] = letters.pop(old_name)
-                if relay_only:
-                    try:
-                        with open(letters_path, "w", encoding="utf-8") as f:
-                            json.dump(letters, f)
-                    except OSError:
-                        pass
+                persist_letters()
             if profile:
                 peers[addr]["profile"] = profile
             peers[addr]["mesh"] = bool(is_mesh)
@@ -4766,6 +4918,16 @@ def run_host(sock, my_name, io, code=None, stop=None, drop_after=DROP_AFTER,
                 log(f"[host] rejected {addr} (lobby full)")
                 return
             assigned = _dedupe(name, all_names())
+            # Allocate before the peer is inserted. The alphabet is finite
+            # (a..zz); taking a letter must not spin, and a failure has to
+            # reach this client as a reject rather than leave them half-joined.
+            try:
+                letter_for(assigned)
+            except OriginLettersExhausted:
+                reason = origin_letters_full_reason()
+                _send_data(sock, addr, {"t": "reject", "reason": reason})
+                log(f"[host] rejected {addr} as {assigned!r} ({reason})")
+                return
             # coop: company 1. companies: a returning name gets its chip back when
             # nobody took it, anyone else the lowest free id.
             if mode[0] == "companies":
@@ -5034,6 +5196,18 @@ def run_host(sock, my_name, io, code=None, stop=None, drop_after=DROP_AFTER,
                 if set_mode(str(msg.get("mode", ""))):
                     log(f"[host] mode -> {mode[0]} (set by the leader {peers[addr]['name']}); companies {roster_companies()}")
                     roster_changed()
+        elif t == "publish":
+            # the relay leader's PUBLIC checkbox. The leader's game is a joiner,
+            # so the command arrives here; the host's own panel uses handle_command.
+            if not (addr in peers and relay_only and addr == leader_addr()):
+                if addr in peers and relay_only:
+                    log(f"[relay] {peers[addr]['name']!r} tried to toggle the public list -- only the leader may")
+            elif publisher is None:
+                log("[relay] publish requested but no --publish URL was given")
+            else:
+                publisher.set(bool(msg.get("on", True)))
+                log(f"[relay] public listing {'ON' if publisher.on else 'OFF'} "
+                    f"(set by the leader {peers[addr]['name']})")
         elif t == "mesh_hi":
             pass                                    # names are host-assigned
         elif t == "log":
@@ -5535,6 +5709,24 @@ def run_host(sock, my_name, io, code=None, stop=None, drop_after=DROP_AFTER,
                             log(f"[steam] {addr[0]}:{addr[1]} asked for the session key -- answered over Steam")
                         try:
                             sock.sendto(_pack(TYPE_KEYX, ans), addr)
+                        except OSError:
+                            pass
+                    elif ptype == TYPE_HS:
+                        # A joiner asks for this run's epoch (seal.py): the one place a password
+                        # guess can be tested, so the Gate rations it.
+                        if GATE[0] is None or (not xplay[0] and not steamtunnel.is_tunnel_addr(addr) and addr not in peers):
+                            continue
+                        # Steam tunnel peers all share 127.0.0.1 and differ by port
+                        source = addr[:2] if steamtunnel.is_tunnel_addr(addr) else addr[0]
+                        reply, verdict = GATE[0].answer(payload, source)
+                        try:
+                            if reply is not None:
+                                sock.sendto(_pack(TYPE_EDATA, reply), addr)
+                            elif verdict == "wrong" and now - reject_sent.get(addr, 0.0) >= REJECT_PLAIN_EVERY:
+                                reject_sent[addr] = now
+                                log(f"[host] {addr[0]}:{addr[1]} failed the join handshake (wrong password or code)")
+                                sock.sendto(_pack(TYPE_DATA, json.dumps(
+                                    {"t": "reject", "reason": "wrong password"}).encode("utf-8")), addr)
                         except OSError:
                             pass
                     elif ptype == TYPE_KEEPALIVE:
@@ -6565,6 +6757,15 @@ def run_client(conn, my_name, io, stop=None, host_gone_after=HOST_GONE_AFTER,
         elif c == "mode":
             # the relay leader's SEPARATE COMPANIES checkbox; the relay accepts it from the leader only
             send({"t": "mode", "mode": str(cmd.get("mode", ""))})
+        elif c == "publish":
+            # the relay leader's PUBLIC checkbox. A normal host toggles its own
+            # publisher locally; here the publisher lives on the relay.
+            if not is_relay[0]:
+                log("[client] 'publish' ignored -- this is not a relay lobby")
+            elif host_name[0] != assigned[0]:
+                log(f"[client] 'publish' ignored -- the leader is {host_name[0]!r}")
+            else:
+                send({"t": "publish", "on": bool(cmd.get("on", True))})
         elif c == "name":
             desired[0] = str(cmd.get("name", "player"))
             m2 = {"t": "join", "version": LOBBY_VERSION, "release": RELEASE_VERSION, "name": desired[0], "mesh": mesh is not None, "recovery": 4 if recovery else 0,
@@ -6737,6 +6938,12 @@ def run_client(conn, my_name, io, stop=None, host_gone_after=HOST_GONE_AFTER,
         send({"t": "leave"})
     finally:
         _STOPPING[0] = True
+        # A Steam joiner's UPnP unmap rediscovers the router (up to a second).
+        # The relay thread's join is the same kind of wait. Overlap them so the
+        # two do not add up past the panel's 1.5 s.
+        unmap_thread = threading.Thread(
+            target=_close_steam_joiner_tcp, args=(log,), name="shutdown-upnp")
+        unmap_thread.start()
         io.write_state(state="failed" if io._state.get("state") == "failed" else "disconnected", started=False)
         lines = fwd.drain(time.time() + LOG_FLUSH_INTERVAL)   # last words
         if lines:
@@ -6748,6 +6955,7 @@ def run_client(conn, my_name, io, stop=None, host_gone_after=HOST_GONE_AFTER,
         relay_stop.set()
         if relay_thread is not None:
             relay_thread.join(timeout=1.0)  # its select() wakes within 0.2 s
+        unmap_thread.join()
         if relay is not None:
             relay.close()
         conn.close()
@@ -6817,7 +7025,9 @@ def cmd_host(args):
                 _log(f"[host] could not keep the relay secret: {e}")
     if secret is None:
         secret = os.urandom(SECRET_LEN)
-    SEAL[0] = Sealer(derive_key(secret, args.password or ""))
+    # a fresh epoch per run: a kept secret (relay, dedicated) never keeps the session key
+    base, epoch = derive_key(secret, args.password or ""), os.urandom(EPOCH_LEN)
+    SEAL[0], GATE[0] = Sealer(session_key(base, epoch)), Gate(base, epoch)
     tunnel = _steam_tunnel(args)
     try:
         sock, _profile, code = _observe_and_announce(args.local_port, secret=secret,
@@ -6886,15 +7096,62 @@ def cmd_host(args):
         _STOPPING[0] = True
         if rendezvous is not None:
             rendezvous.close()
+        # The panel kills the lobby 1.5 s after quit (then SIGTERM, then SIGKILL).
+        # De-listing (/leave) and removing the UPnP mapping do not depend on each
+        # other. Running them one after the other is what overruns that: a slow
+        # master, then a second of SSDP discovery, and the kill lands before the
+        # unmap. Each still runs to the end; neither waits for the other.
+        shutdown = []
         if publisher is not None:
-            publisher.close()
+            shutdown.append(threading.Thread(target=publisher.close, name="shutdown-leave"))
+        shutdown.append(threading.Thread(
+            target=_host_upnp_unmap, args=(args.local_port,), name="shutdown-upnp"))
+        for t in shutdown:
+            t.start()
+        for t in shutdown:
+            t.join()
         tunnel.close()
-        _host_upnp_unmap(args.local_port)
     return 0
 
 
 STEAM_KEYX_TIMEOUT = 30.0   # joiner: seconds to wait for the host's key over Steam
 STEAM_KEYX_EVERY = 0.5      # joiner: seconds between offers
+
+
+HANDSHAKE_TIMEOUT = 20      # seconds a joiner asks for the session epoch
+HANDSHAKE_EVERY = 0.5
+
+
+def _join_handshake(conn, base, timeout):
+    """JOINER: prove the base key to the host and get this run's epoch (seal.py).
+    -> (epoch, "") or (None, why)."""
+    sealer, nonce = Sealer(base), os.urandom(16)
+    conn.cipher = sealer                    # the reply comes sealed with the base key
+    # sealed once: the host counts a resent frame as the same guess
+    frame = _pack(TYPE_HS, sealer.seal(hello(nonce)))
+    deadline = time.time() + timeout
+    next_send = 0.0
+    while time.time() < deadline:
+        if time.time() >= next_send:
+            try:
+                conn.sock.sendto(frame, conn.peer)
+            except OSError:
+                pass
+            next_send = time.time() + HANDSHAKE_EVERY
+        plain = conn.recv(timeout=0.1)
+        if plain is None:
+            continue
+        epoch = epoch_from(plain, nonce)
+        if epoch is not None:
+            return epoch, ""
+        try:
+            msg = json.loads(plain.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if isinstance(msg, dict) and msg.get("t") == "reject":
+            return None, str(msg.get("reason", "rejected"))
+    return None, ("the host did not answer the join: too many wrong passwords just now (wait a minute), "
+                  "or it runs a different multiplayer version")
 
 
 def _steam_key_exchange(sock, ep, timeout):
@@ -6950,12 +7207,13 @@ def cmd_join(args):
     if peer.get("stale"):
         _log(f"[join] WARNING: code is {peer['age']}s old -- may be stale")
     steam_only = bool(peer.get("steam_only"))
+    base = None                             # the code's base key (seal.py); None = a plaintext lobby
     if steam_only:
         _log(f"[join] the code is a Steam ID ({peer['candidates']['steam']}): joining through Steam; "
              "the session key comes from the host over Steam")
     elif peer.get("secret"):
-        SEAL[0] = Sealer(derive_key(peer["secret"], args.password or ""))
-        _log("[join] frames are sealed (session key from the code"
+        base = derive_key(peer["secret"], args.password or "")
+        _log("[join] frames are sealed (key from the code"
              + (" + password)" if args.password else ")"))
     else:
         _log("[join] WARNING: this code carries no session secret -- the lobby "
@@ -6964,13 +7222,17 @@ def cmd_join(args):
     # Star model: the host is open, so we simply DIAL its v4 candidates. This
     # reuses connect.py's race (role='dial', v4 only -> single socket).
     sock = open_socket(args.local_port, socket.AF_INET)
+    # The panel starts a joiner with --local-port 0. The socket then binds an
+    # ephemeral port, and that is the port other players on this LAN can dial.
+    # Advertising the requested 0 makes every LAN candidate "ip:0".
+    bound_port = sock.getsockname()[1] or args.local_port
     # Mesh: learn our OWN public mapping on this same socket first (STUN, no
     # UPnP), so the host can hand the other joiners a code that punches us.
     profile_code = None
     prof = None
     tunnel = _steam_tunnel(args)
     if tunnel.available:
-        tunnel.hello(sock.getsockname()[1])
+        tunnel.hello(bound_port)
     steam_ep = None
     if steam_only:
         fail = None
@@ -6989,8 +7251,8 @@ def cmd_join(args):
                     fail = ("no lobby answered through Steam: the host has not opened one, "
                             "or its game does not have this version")
                 else:
-                    SEAL[0] = Sealer(derive_key(secret, args.password or ""))
-                    _log("[join] frames are sealed (session key from the host over Steam"
+                    base = derive_key(secret, args.password or "")
+                    _log("[join] frames are sealed (key from the host over Steam"
                          + (" + password)" if args.password else ")"))
         if fail:
             io.emit({"type": "status", "state": "failed", "detail": fail})
@@ -7003,7 +7265,7 @@ def cmd_join(args):
     if not getattr(args, "no_mesh", False):
         try:
             from observe import observe
-            prof = observe(args.local_port, sock=sock, do_upnp=False)
+            prof = observe(bound_port, sock=sock, do_upnp=False)
             MY_TCP_ADDRS[0] = _profile_ips(prof)       # offered to a host reached through Steam
             if tunnel.available:
                 prof["candidates"]["steam"] = tunnel.id   # the knock tells the host to open our Steam session
@@ -7035,7 +7297,7 @@ def cmd_join(args):
         knock = _RendezvousKnock(rv_url, peer["secret"], args.password or "", profile_code, _log,
                                  sock=sock, late=late_targets)
     try:
-        conn = race(sock, peer, "dial", args.local_port, args.timeout,
+        conn = race(sock, peer, "dial", bound_port, args.timeout,
                     my_has_v6=False, mine=prof, late_targets=late_targets)
     finally:
         if knock is not None:
@@ -7050,6 +7312,18 @@ def cmd_join(args):
         return 1
     _log(f"[join] connected to host {conn.peer_str}"
          + (" -- through Steam's networking" if steamtunnel.is_tunnel_addr(conn.peer) else ""))
+    if base is not None:
+        epoch, why = _join_handshake(conn, base, min(args.timeout, HANDSHAKE_TIMEOUT))
+        if epoch is None:
+            io.emit({"type": "status", "state": "failed", "detail": why})
+            io.write_state(state="failed", detail=why)
+            _log(f"[join] FAILED: {why}")
+            conn.close()
+            tunnel.close()
+            if relay is not None:
+                relay.close()
+            return 1
+        SEAL[0] = Sealer(session_key(base, epoch))
     conn.cipher = SEAL[0]
     sim = _impair_client(conn, io.dir, _log)
     if _tcp_backup_on(io.dir) and SEAL[0] is not None:

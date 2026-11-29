@@ -45,16 +45,19 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
-import hmac
 import json
+import os
 import socket
 import struct
 import sys
 import threading
 import time
 
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+
 from punch import DEFAULT_PORT, Connection, open_socket
+from seal import scrypt
 from observe import observe
 
 STATUS_FILE = "netpunch_status.txt"
@@ -62,53 +65,45 @@ CODE_TTL = 600          # seconds; codes older than this warn "stale"
 
 # Locked codes. A plain code IS the host's address, so a chat channel full of
 # old codes is a list of IPs. With a password the whole body (candidates +
-# session secret) is encrypted under a slow key derivation and authenticated:
-#   code = 0xFF | ts(4) | ciphertext | tag(16)
-#   key  = PBKDF2-HMAC-SHA256(password, "tpf2mp-code|" + ts, LOCK_ITERS)
+# session secret) is encrypted with ChaCha20-Poly1305 under an scrypt key:
+#   code = 0xFE | ts(4) | salt(8) | ciphertext+tag(16)     (header authenticated)
+#   key  = scrypt(password, "tpf2mp-code-v2|" + ts + salt), N=2^17 (seal.scrypt)
 # Without the password an old code reveals only that it is a code and when it
-# was made. The slow KDF (~0.2 s) makes offline guessing of a decent password
-# impractical; a 4-digit PIN is still crackable in under an hour -- say so.
-LOCK_MAGIC = 0xFF
-LOCK_ITERS = 600_000
-LOCK_TAG = 16
+# was made. The slow KDF makes offline guessing of a decent password
+# impractical; a 4-digit PIN is still crackable -- say so.
+# ponytail: 8 salt bytes (+ ts), not 16, keeps the code short enough for the menu's buffers
+LOCK_MAGIC = 0xFE
+OLD_LOCK_MAGIC = 0xFF
+LOCK_SALT = 8
+LOCK_HEAD = 1 + 4 + LOCK_SALT
 
 
 class LockedCode(ValueError):
     """The code is locked and no/incorrect password was given."""
 
 
-def _lock_key(password, ts):
-    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"),
-                               b"tpf2mp-code|" + struct.pack("!I", ts), LOCK_ITERS)
-
-
-def _lock_stream(key, n):
-    out = bytearray(); i = 0
-    while len(out) < n:
-        out += hashlib.sha256(key + b"|ks|" + struct.pack("!I", i)).digest(); i += 1
-    return bytes(out[:n])
+def _lock_cipher(password, head):
+    # one key per code (random salt), so the all-zero nonce is used once
+    return ChaCha20Poly1305(scrypt(password, b"tpf2mp-code-v2|" + head[1:]))
 
 
 def _lock(body, ts, password):
-    key = _lock_key(password, ts)
-    ct = bytes(a ^ b for a, b in zip(body, _lock_stream(key, len(body))))
-    tag = hmac.new(key, struct.pack("!I", ts) + ct, hashlib.sha256).digest()[:LOCK_TAG]
-    return bytes([LOCK_MAGIC]) + struct.pack("!I", ts) + ct + tag
+    head = bytes([LOCK_MAGIC]) + struct.pack("!I", ts) + os.urandom(LOCK_SALT)
+    return head + _lock_cipher(password, head).encrypt(bytes(12), body, head)
 
 
 def _unlock(blob, password):
-    if len(blob) < 1 + 4 + LOCK_TAG:
+    if len(blob) < LOCK_HEAD + 16:
         raise ValueError("locked code too short")
-    ts = struct.unpack("!I", blob[1:5])[0]
-    ct, tag = blob[5:-LOCK_TAG], blob[-LOCK_TAG:]
+    head = blob[:LOCK_HEAD]
     if not password:
         raise LockedCode("this code is locked -- enter the lobby password")
-    key = _lock_key(password, ts)
-    want = hmac.new(key, struct.pack("!I", ts) + ct, hashlib.sha256).digest()[:LOCK_TAG]
-    if not hmac.compare_digest(want, tag):
+    try:
+        body = _lock_cipher(password, head).decrypt(bytes(12), blob[LOCK_HEAD:], head)
+    except InvalidTag:
         raise LockedCode("wrong password for this code")
-    body = bytes(a ^ b for a, b in zip(ct, _lock_stream(key, len(ct))))
-    return body, ts
+    return body, struct.unpack("!I", head[1:5])[0]
+
 DEFAULT_TIMEOUT = 40    # seconds to keep punching before giving up
 
 # byte-0 bit flags
@@ -193,6 +188,9 @@ def encode_profile(profile, secret=None, password=None):
         v6bytes = socket.inet_pton(socket.AF_INET6, v6[0])
         derived = (pub is not None and v6bytes[0:2] == b"\x20\x02"
                    and v6bytes[2:6] == socket.inet_aton(pub[0]))
+        # the short form must not turn byte 0 into a lock marker; the full form decodes everywhere
+        if derived and (b0 | _V6_6TO4 | (_P_SEC if secret else 0)) in (LOCK_MAGIC, OLD_LOCK_MAGIC):
+            derived = False
         chunk = struct.pack("!H", v6[1])
         if derived:
             b0 |= _V6_6TO4
@@ -273,6 +271,8 @@ def decode_code(code, password=None):
     if len(blob) < 5:
         raise ValueError("code too short")
 
+    if blob[0] == OLD_LOCK_MAGIC:
+        raise ValueError("this code was made by an older multiplayer version -- install the same version as the host")
     locked = blob[0] == LOCK_MAGIC
     if locked:
         body, ts = _unlock(blob, password)      # raises LockedCode

@@ -8,19 +8,30 @@ and `native/src/menu_hook.cpp`.
 
 ## What is protected
 
-- **The code is the credential.** A host's code carries a random 12-byte session secret.
-  Every lobby message and game frame is sealed with a key derived from it and the lobby
-  password, if one is set: `SHA-256("tpf2mp-seal-v1|" || secret || "|" || password)`.
-- **Sealed frames** (`E`): an 8-byte nonce (a random per-process salt plus a counter), the
-  ciphertext (a SHA-256 counter-mode keystream) and a 16-byte HMAC-SHA256 tag, encrypt-then-MAC
-  with separate sub-keys. Each receiver keeps a 64-frame replay window per sender. In a sealed
-  session plaintext is refused, except save chunks (below) and the host's "wrong password"
-  reply.
+- **Standard algorithms**, from the `cryptography` library: ChaCha20-Poly1305 (RFC 8439),
+  HKDF-SHA256 (RFC 5869), scrypt (RFC 7914, N=2^17, r=8, p=1) and X25519 (RFC 7748).
+- **The code is the credential.** A host's code carries a random 12-byte session secret. With
+  the lobby password, if one is set, it makes a base key. Each run of the host draws a random
+  epoch, and every lobby message and game frame is sealed with `HKDF(base key, epoch)`, so
+  traffic captured from an earlier run opens nowhere, even where the code is kept (dedicated
+  servers).
+- **Joining is a handshake.** A joiner proves the base key and gets the epoch. It is the only
+  place a password guess can be tested, and the host limits failures: 5 per source then one
+  per 10 s, 20 in all then one per second. A resent handshake frame counts once. Joiners
+  behind one public IP (household, CGNAT, relay) share that per-source limit. Someone
+  flooding wrong attempts can keep new players out while they keep at it.
+- **Sealed frames** (`E`): a random 16-byte per-process sender salt, a 4-byte counter and the
+  ChaCha20-Poly1305 ciphertext, under a key derived for that salt. Each receiver keeps a
+  1024-frame replay window per sender. In a sealed session plaintext is refused, except save
+  chunks (below) and the host's "wrong password" reply.
+- **A Steam ID as the code** carries no secret (a Steam ID is public): the host hands the
+  secret to anyone who asks over Steam's tunnel, by an X25519 exchange that relies on Steam
+  having authenticated the other end. Without a password such a lobby is open to anyone who
+  knows the ID.
 - **A password locks the code.** It is typed in the panel's PASSWORD field by the host and
-  every joiner. Besides entering the session key, it encrypts the code itself
-  (PBKDF2-HMAC-SHA256 with 600,000 iterations, plus an HMAC tag), so a locked code reveals
-  only when it was made; the host's address and the secret are inside. A locked public
-  listing shows as `[locked]`.
+  every joiner. Besides entering the base key, it encrypts the code itself (ChaCha20-Poly1305
+  under an scrypt key), so a locked code reveals only when it was made; the host's address and
+  the secret are inside. A locked public listing shows as `[locked]`.
 - **Save transfers are verified.** Chunks travel unencrypted (a map is not a secret), but the
   SHA-256 of every file is in the sealed `fbegin` message. A receiver accepts only the three
   `incoming_save.*` names, refuses writes past the announced size, and writes nothing whose
@@ -51,13 +62,17 @@ and `native/src/menu_hook.cpp`.
   and an unlocked code contains the host's public IP address. Set a password to keep both to
   the people you give it to.
 - **A password posted next to the code is no lock.** The key derivation makes guessing slow;
-  it does not help if the password is in the same channel.
+  it does not help if the password is in the same channel. A leaked locked code can be guessed
+  at offline, so use more than a few characters.
 - **The relay operator can read everything in a relay lobby.** The relay created the secret,
   opens and re-seals every frame, and stores the uploaded world on disk.
 - **A save is code.** The game executes a save's `.sav.lua` when it loads, so joining a game
   means trusting the host the way you would trust a mod author. This is inherent to the game.
-- **No forward secrecy and no key rotation**; the key lives for the session. `seal.py` is a
-  pragmatic construction from the Python standard library, not a reviewed AEAD.
+- **No forward secrecy and no key rotation**; the key lives for the host's run. The way the
+  algorithms are put together (`seal.py`) has not had an outside review.
+- **A joiner cannot tell a replayed host from a live one** if an attacker on its network path
+  replays a whole earlier join of the same code.
+- **A sender accepts its own frame bounced back** by someone on the network path.
 - **Logs contain addresses and game traffic.** The lobby's and the bridge's own log lines mask IP
   addresses (set `TPF2MP_LOG_IPS=1` to unmask them), but connection diagnostics in `lobby_proc.log`
   print them in full. `tpf2_bridge.log` records the start of every line sent and received, and the

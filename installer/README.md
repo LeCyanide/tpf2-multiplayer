@@ -225,8 +225,7 @@ What it does:
 
 1. Builds the native DLLs: `native\build.bat proxy` and `host`, then `menu` and `slice`. If the running game
    holds `tpf2_menu.dll` or `tpf2_slice.dll`, those two are rebuilt under a suffixed name and packaged under
-   the plain one; `proxy` and `host` need the game closed. (The `menu` target also copies the new DLL into
-   the game folder when it can.)
+   the plain one; `proxy` and `host` need the game closed.
 2. Freezes the lobby with PyInstaller into `netpunch\dist\netpunch.exe`.
 3. Builds the custom-action DLL with `ca\build_ca.bat` into `installer\out\tpf2ca.dll`.
 4. Runs `wix build -arch x64 -ext WixToolset.UI.wixext` on `Package.wxs` and `PluginHost.wxs` into

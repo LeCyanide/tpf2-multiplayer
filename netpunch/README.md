@@ -13,13 +13,13 @@ model in [docs/SECURITY.md](../docs/SECURITY.md).
 | `connect.py` | the join-code format (including password-locked codes) and the connect race |
 | `observe.py` | the connectivity profile: STUN, UPnP, IPv6 |
 | `mesh.py` | joiner-to-joiner links on one socket, and relay envelopes |
-| `seal.py` | frame sealing: encrypt-then-MAC with a replay window |
+| `seal.py` | encryption (ChaCha20-Poly1305, HKDF, scrypt), replay window, join handshake and its guess limit |
 | `masterserver.py` | the public game list service (server side only, not in the exe) |
 | `netpunch.spec` | PyInstaller spec (the build command regenerates it) |
 
 ## Running from source
 
-Python 3.12 and `pip install -r requirements.txt` (`pystun3` for STUN, `miniupnpc` for UPnP;
+Python 3.12 and `pip install -r requirements.txt` (`cryptography` for encryption, `pystun3` for STUN, `miniupnpc` for UPnP;
 without `miniupnpc` UPnP falls back to an `upnpc` executable on PATH, or is skipped).
 
 ```

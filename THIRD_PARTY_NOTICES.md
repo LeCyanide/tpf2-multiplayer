@@ -17,6 +17,8 @@ bundled into the frozen `netpunch.exe` by PyInstaller)
 
 - **pystun3** — MIT License. STUN client used for NAT discovery.
 - **miniupnpc** — BSD 3-Clause License. UPnP port mapping.
+- **cryptography** — Apache-2.0 or BSD 3-Clause (with OpenSSL, Apache-2.0, in its
+  wheels). All lobby encryption (`netpunch/seal.py`).
 - **PyInstaller** (build-time only) — GPL-2.0 with the bootloader exception;
   the frozen executable is not subject to the GPL.
 
