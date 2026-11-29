@@ -117,6 +117,23 @@ grep -v -i -E '^[[:space:]]*miniupnpc' "$np/requirements.txt" > "$build_dir/requ
 # --prefer-binary: zstandard's C backend comes as its manylinux wheel
 "$vpy" -m pip install --disable-pip-version-check -q --prefer-binary -r "$build_dir/requirements-pure.txt" \
     "pyinstaller==$pyinstaller_version"
+# cryptography 50's default wheel on a glibc newer than 2.34 is manylinux_2_34.
+# PyInstaller would then also bundle this machine's libgcc_s (GLIBC_2.35 on
+# Ubuntu 24.04). The lobby has to start on Steam soldier's glibc 2.31, so
+# install the manylinux2014 build of the same version instead: abi3, glibc 2.17.
+# The spec leaves libgcc_s to the system, which matches that system's libc.
+crypto_wheel="cryptography-50.0.2-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl"
+crypto_sha="630ebfea3bf689d075f82316324ff7433dc447fe6bc1bfc76524b74b4a9567d2"
+crypto_url="https://files.pythonhosted.org/packages/21/69/64cef1f702bf6657e0cc186ed1a2891d50d29fb41586b254e1c07adea261/${crypto_wheel}"
+crypto_file="$build_dir/$crypto_wheel"
+if [ ! -f "$crypto_file" ] || ! echo "$crypto_sha  $crypto_file" | sha256sum -c --status; then
+    say "downloading $crypto_wheel (glibc 2.17; the default wheel is too new)"
+    fetch "$crypto_url" "$crypto_file.part" || die "could not download $crypto_wheel"
+    echo "$crypto_sha  $crypto_file.part" | sha256sum -c --status \
+        || die "$crypto_wheel does not match its sha256 ($crypto_sha)"
+    mv "$crypto_file.part" "$crypto_file"
+fi
+"$vpy" -m pip install --disable-pip-version-check -q --force-reinstall --no-deps "$crypto_file"
 
 if ! "$vpy" -c 'import miniupnpc' 2>/dev/null; then
     if "$vpy" -m pip install --disable-pip-version-check -q --only-binary=:all: miniupnpc \

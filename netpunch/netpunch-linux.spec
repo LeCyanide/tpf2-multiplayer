@@ -37,6 +37,13 @@ a = Analysis(
     optimize=0,
 )
 
+# cryptography needs libgcc_s. The copy on a new build machine is itself linked
+# against a glibc newer than 2.31, and bundling it makes the lobby fail the
+# floor in build_netpunch.sh (and refuse to start under Steam's soldier). The
+# system libgcc matches the libc the process is already using, so leave it out.
+a.binaries = [b for b in a.binaries
+              if not os.path.basename(b[0]).startswith('libgcc_s.so')]
+
 pyz = PYZ(a.pure)
 
 exe = EXE(
