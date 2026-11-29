@@ -28,7 +28,7 @@ import shutil
 
 from pathlib import Path
 NP = str(Path(__file__).resolve().parents[2] / "netpunch")
-LEAVE_SLEEP = 2.5
+LEAVE_SLEEP = [2.5]   # seconds the stand-in master holds /leave; a case may shorten it
 
 CHILD = r'''
 import os, socket, sys, time, urllib.request
@@ -105,7 +105,7 @@ class Master(http.server.BaseHTTPRequestHandler):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
         if self.path.endswith("/leave"):
             events.append(("leave-start", time.time()))
-            time.sleep(LEAVE_SLEEP)
+            time.sleep(LEAVE_SLEEP[0])
             events.append(("leave-done", time.time()))
         else:
             events.append((self.path, time.time()))
@@ -212,6 +212,31 @@ check("(j) /leave reached the master", any(e[0] == "leave-done" for e in events)
 check("(j) the unmap ran to the end", n[-3:] == ["unmap-start", "unmap-done", "main-returned 0"], n)
 check("(j) no traceback", "Traceback" not in log, log[-800:])
 print(f"      first SIGTERM -> exit {te - tt:.2f} s")
+
+# (k) /leave and the UPnP unmap both take most of a second. One after the other
+# overruns the panel's 1.5 s quit wait (the panel then kills the process);
+# together, the unmap is already running while /leave is still in flight.
+events.clear()
+LEAVE_SLEEP[0] = 0.8
+p, d = start("k", ["--publish", MURL, "--public"], env_extra={"UNMAP_SLEEP": "0.8"})
+ready = wait_until(lambda: "lobby ready" in text(d, "lobby_out.jsonl") and any(e[0] == "/announce" for e in events), 20)
+check("(k) the lobby is up and announced", ready, text(d, "proc.log")[-600:])
+with open(os.path.join(d, "lobby_in.jsonl"), "a") as f:
+    f.write(json.dumps({"cmd": "quit"}) + "\n")
+tq = time.time()
+rc = p.wait(timeout=10)
+took = time.time() - tq
+n = names(d)
+us = next((c[0] for c in calls(d) if c[1] == "unmap-start"), None)
+ld = next((e[1] for e in events if e[0] == "leave-done"), None)
+check("(k) exit 0", rc == 0, (rc, text(d, "proc.log")[-800:]))
+check("(k) /leave reached the master", ld is not None, events)
+check("(k) the unmap ran to the end", "unmap-done" in n and n[-1].startswith("main-returned"), n)
+check("(k) the unmap started while /leave was still in flight",
+      us is not None and ld is not None and us < ld, (us, ld, n))
+check("(k) out within the panel's 1.5 s quit wait", took < 1.5, round(took, 2))
+print(f"      quit -> exit {took:.2f} s")
+LEAVE_SLEEP[0] = 2.5
 
 print(f"{sum(results)}/{len(results)} checks passed -> {'PASS' if all(results) else 'FAIL'}", flush=True)
 sys.exit(0 if all(results) else 1)

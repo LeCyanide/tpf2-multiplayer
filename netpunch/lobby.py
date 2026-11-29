@@ -6935,6 +6935,12 @@ def run_client(conn, my_name, io, stop=None, host_gone_after=HOST_GONE_AFTER,
         send({"t": "leave"})
     finally:
         _STOPPING[0] = True
+        # A Steam joiner's UPnP unmap rediscovers the router (up to a second).
+        # The relay thread's join is the same kind of wait. Overlap them so the
+        # two do not add up past the panel's 1.5 s.
+        unmap_thread = threading.Thread(
+            target=_close_steam_joiner_tcp, args=(log,), name="shutdown-upnp")
+        unmap_thread.start()
         io.write_state(state="failed" if io._state.get("state") == "failed" else "disconnected", started=False)
         lines = fwd.drain(time.time() + LOG_FLUSH_INTERVAL)   # last words
         if lines:
@@ -6946,6 +6952,7 @@ def run_client(conn, my_name, io, stop=None, host_gone_after=HOST_GONE_AFTER,
         relay_stop.set()
         if relay_thread is not None:
             relay_thread.join(timeout=1.0)  # its select() wakes within 0.2 s
+        unmap_thread.join()
         if relay is not None:
             relay.close()
         conn.close()
@@ -7086,10 +7093,21 @@ def cmd_host(args):
         _STOPPING[0] = True
         if rendezvous is not None:
             rendezvous.close()
+        # The panel kills the lobby 1.5 s after quit (then SIGTERM, then SIGKILL).
+        # De-listing (/leave) and removing the UPnP mapping do not depend on each
+        # other. Running them one after the other is what overruns that: a slow
+        # master, then a second of SSDP discovery, and the kill lands before the
+        # unmap. Each still runs to the end; neither waits for the other.
+        shutdown = []
         if publisher is not None:
-            publisher.close()
+            shutdown.append(threading.Thread(target=publisher.close, name="shutdown-leave"))
+        shutdown.append(threading.Thread(
+            target=_host_upnp_unmap, args=(args.local_port,), name="shutdown-upnp"))
+        for t in shutdown:
+            t.start()
+        for t in shutdown:
+            t.join()
         tunnel.close()
-        _host_upnp_unmap(args.local_port)
     return 0
 
 
