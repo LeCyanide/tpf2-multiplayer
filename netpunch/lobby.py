@@ -5193,6 +5193,18 @@ def run_host(sock, my_name, io, code=None, stop=None, drop_after=DROP_AFTER,
                 if set_mode(str(msg.get("mode", ""))):
                     log(f"[host] mode -> {mode[0]} (set by the leader {peers[addr]['name']}); companies {roster_companies()}")
                     roster_changed()
+        elif t == "publish":
+            # the relay leader's PUBLIC checkbox. The leader's game is a joiner,
+            # so the command arrives here; the host's own panel uses handle_command.
+            if not (addr in peers and relay_only and addr == leader_addr()):
+                if addr in peers and relay_only:
+                    log(f"[relay] {peers[addr]['name']!r} tried to toggle the public list -- only the leader may")
+            elif publisher is None:
+                log("[relay] publish requested but no --publish URL was given")
+            else:
+                publisher.set(bool(msg.get("on", True)))
+                log(f"[relay] public listing {'ON' if publisher.on else 'OFF'} "
+                    f"(set by the leader {peers[addr]['name']})")
         elif t == "mesh_hi":
             pass                                    # names are host-assigned
         elif t == "log":
@@ -6742,6 +6754,15 @@ def run_client(conn, my_name, io, stop=None, host_gone_after=HOST_GONE_AFTER,
         elif c == "mode":
             # the relay leader's SEPARATE COMPANIES checkbox; the relay accepts it from the leader only
             send({"t": "mode", "mode": str(cmd.get("mode", ""))})
+        elif c == "publish":
+            # the relay leader's PUBLIC checkbox. A normal host toggles its own
+            # publisher locally; here the publisher lives on the relay.
+            if not is_relay[0]:
+                log("[client] 'publish' ignored -- this is not a relay lobby")
+            elif host_name[0] != assigned[0]:
+                log(f"[client] 'publish' ignored -- the leader is {host_name[0]!r}")
+            else:
+                send({"t": "publish", "on": bool(cmd.get("on", True))})
         elif c == "name":
             desired[0] = str(cmd.get("name", "player"))
             m2 = {"t": "join", "version": LOBBY_VERSION, "release": RELEASE_VERSION, "name": desired[0], "mesh": mesh is not None, "recovery": 4 if recovery else 0,
