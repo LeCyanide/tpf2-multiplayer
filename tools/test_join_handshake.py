@@ -63,7 +63,8 @@ bad = joiner()
 wrong = derive_key(secret, "wrong")
 got, why = lobby._join_handshake(bad, wrong, 3.0)
 check("a wrong password is refused and told why", got is None and why == "wrong password", why)
-got, why = lobby._join_handshake(bad, wrong, 3.5)          # seven more tries: the bucket of 5 empties
+for _ in range(4):                       # each attempt is one guess: these empty the bucket of 5
+    lobby._join_handshake(joiner(), wrong, 0.3)
 got, why = lobby._join_handshake(joiner(), base, 1.5)
 check("after the failures this source is not answered, even with the right password", got is None and "too many" in why, why)
 

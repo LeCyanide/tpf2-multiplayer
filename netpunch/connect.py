@@ -188,6 +188,9 @@ def encode_profile(profile, secret=None, password=None):
         v6bytes = socket.inet_pton(socket.AF_INET6, v6[0])
         derived = (pub is not None and v6bytes[0:2] == b"\x20\x02"
                    and v6bytes[2:6] == socket.inet_aton(pub[0]))
+        # the short form must not turn byte 0 into a lock marker; the full form decodes everywhere
+        if derived and (b0 | _V6_6TO4 | (_P_SEC if secret else 0)) in (LOCK_MAGIC, OLD_LOCK_MAGIC):
+            derived = False
         chunk = struct.pack("!H", v6[1])
         if derived:
             b0 |= _V6_6TO4

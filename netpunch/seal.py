@@ -240,17 +240,27 @@ class Gate:
         self.sealer = Sealer(base)
         self.epoch = epoch
         self.limit = GuessLimit()
+        self._answered = {}             # (source, payload) -> (reply, verdict)
 
     def answer(self, payload: bytes, source, now=None):
         """-> (reply or None, "ok" | "wrong" | "limited")."""
         now = time.monotonic() if now is None else now
+        # A resent frame tests nothing new: same answer, no charge, no replay refusal.
+        seen = self._answered.get((source, payload))
+        if seen:
+            return seen
         if not self.limit.allow(source, now):
             return None, "limited"          # not even checked: no answer to learn from
         plain = self.sealer.open(payload)
         if plain is None or len(plain) != 4 + 16 or not plain.startswith(HELLO_MAGIC):
             self.limit.failed(source, now)
-            return None, "wrong"
-        return self.sealer.seal(EPOCH_MAGIC + plain[4:] + self.epoch), "ok"
+            result = None, "wrong"
+        else:
+            result = self.sealer.seal(EPOCH_MAGIC + plain[4:] + self.epoch), "ok"
+        if len(self._answered) >= 256:
+            del self._answered[next(iter(self._answered))]      # oldest
+        self._answered[(source, payload)] = result
+        return result
 
 
 def hello(nonce: bytes) -> bytes:
@@ -337,6 +347,12 @@ def selftest():
     if epoch_from(Sealer(base).open(reply), os.urandom(16)) is not None:
         ok = False; print("[seal] FAIL an old reply answered a new nonce")
     wrong = Sealer(derive_key(b"s" * SECRET_LEN, "no"))
+    resent = joiner.seal(hello(nonce))
+    if gate.answer(resent, "r", now=1.0) != gate.answer(resent, "r", now=1.5):
+        ok = False; print("[seal] FAIL a resent hello lost its reply")
+    typo = wrong.seal(hello(nonce))
+    if [gate.answer(typo, "t", now=1.0)[1] for _ in range(8)] != ["wrong"] * 8:
+        ok = False; print("[seal] FAIL one resent guess was charged more than once")
     verdicts = [gate.answer(wrong.seal(hello(nonce)), "a", now=1.0)[1] for _ in range(8)]
     if verdicts != ["wrong"] * 5 + ["limited"] * 3:
         ok = False; print(f"[seal] FAIL per-source guess limit: {verdicts}")

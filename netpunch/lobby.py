@@ -7127,12 +7127,14 @@ def _join_handshake(conn, base, timeout):
     -> (epoch, "") or (None, why)."""
     sealer, nonce = Sealer(base), os.urandom(16)
     conn.cipher = sealer                    # the reply comes sealed with the base key
+    # sealed once: the host counts a resent frame as the same guess
+    frame = _pack(TYPE_HS, sealer.seal(hello(nonce)))
     deadline = time.time() + timeout
     next_send = 0.0
     while time.time() < deadline:
         if time.time() >= next_send:
             try:
-                conn.sock.sendto(_pack(TYPE_HS, sealer.seal(hello(nonce))), conn.peer)
+                conn.sock.sendto(frame, conn.peer)
             except OSError:
                 pass
             next_send = time.time() + HANDSHAKE_EVERY

@@ -17,8 +17,9 @@ and `native/src/menu_hook.cpp`.
   servers).
 - **Joining is a handshake.** A joiner proves the base key and gets the epoch. It is the only
   place a password guess can be tested, and the host limits failures: 5 per source then one
-  per 10 s, 20 in all then one per second. Someone flooding wrong attempts can keep new
-  players out while they keep at it.
+  per 10 s, 20 in all then one per second. A resent handshake frame counts once. Joiners
+  behind one public IP (household, CGNAT, relay) share that per-source limit. Someone
+  flooding wrong attempts can keep new players out while they keep at it.
 - **Sealed frames** (`E`): a random 16-byte per-process sender salt, a 4-byte counter and the
   ChaCha20-Poly1305 ciphertext, under a key derived for that salt. Each receiver keeps a
   1024-frame replay window per sender. In a sealed session plaintext is refused, except save
