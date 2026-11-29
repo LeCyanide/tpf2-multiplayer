@@ -37,9 +37,6 @@ something here is fixed, the release note says so and the entry goes.
 
 ## Lobby and relay
 
-- **A dedicated relay hangs after 702 distinct player names** *(from the code)*. Letters run
-  `a`..`zz`; the letter allocator then loops forever. Letters are kept per name in
-  `relay_letters.json` across restarts, so a long-running public relay will get there.
 - **Joiners on one LAN rarely link directly** *(from the code)*. The panel starts joiners with
   `--local-port 0`, so a joiner's LAN candidate carries port 0 and joiners behind the same
   router reach each other only through NAT hairpinning, otherwise via the host.
