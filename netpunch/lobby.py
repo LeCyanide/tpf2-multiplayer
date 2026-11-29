@@ -190,10 +190,10 @@ import time
 # Reuse the transport verbatim -- do NOT reinvent the framing/handshake.
 from punch import (
     DEFAULT_PORT, TYPE_HELLO, TYPE_ACK, TYPE_CONNECTED, TYPE_KEEPALIVE,
-    TYPE_DATA, TYPE_EDATA, TYPE_ADATA, TYPE_KEYX, TOKEN_LEN, _pack, _unpack, open_socket,
+    TYPE_DATA, TYPE_EDATA, TYPE_ADATA, TYPE_KEYX, TYPE_HS, TOKEN_LEN, _pack, _unpack, open_socket,
     CHUNK_PREFIX,
 )
-from seal import Sealer, derive_key, SECRET_LEN
+from seal import Sealer, Gate, derive_key, session_key, hkdf, hello, epoch_from, SECRET_LEN, EPOCH_LEN
 import modshare                     # share the mods a save needs (mod zips ride the save transfer)
 import steamtunnel                  # Steam's own networking as a transport (native/src/steam_tunnel.cpp), 2026-09-21
 import steamkey                     # the session secret over Steam when the join code is only a Steam ID, 2026-09-22
@@ -992,6 +992,7 @@ class LobbyIO:
 # reject so a joiner learns why it is being ignored.
 # --------------------------------------------------------------------------- #
 SEAL = [None]               # the process-wide seal.Sealer, or None (plaintext)
+GATE = [None]               # HOST: the seal.Gate that admits joiners to this run's session key
 # Send bulk save chunks AUTHENTICATED-ONLY (type A) instead of sealed (type E).
 #
 # OFF, because it is the one behavioural difference between the build that
@@ -1071,8 +1072,8 @@ def _pack_data(payload, bulk=False):
 # acked, sync_state every 0.25 s. Nothing here retransmits.
 FRAG_MAGIC = b"F"           # '{' JSON, 'N' chunk, 'g' game, 'r' relay envelope, 'F' fragment
 FRAG_HEADER = struct.Struct("!III")
-FRAG_DATA = 1300            # payload bytes per fragment: 1300 + 13 + seal 24 + NP1 5
-                            # = 1342, under the 1400 B VPN MTU (see CHUNK_DATA)
+FRAG_DATA = 1300            # payload bytes per fragment: 1300 + 13 + seal 36 + NP1 5
+                            # = 1354, under the 1400 B VPN MTU (see CHUNK_DATA)
 FRAG_MAX_COUNT = 8192       # fragments one message may have (~10 MB): a peer claiming 2^32 kept one
                             # entry growing for as long as it sent (each piece refreshed its TTL)
 FRAG_TTL = 15.0             # a message none of whose fragments arrived for this long is abandoned
@@ -3937,7 +3938,7 @@ def _rv_tag(secret):
 
 def _rv_sealer(secret, password):
     # its own Sealer (own replay window) under a key separate from the session's
-    return Sealer(hashlib.sha256(derive_key(secret, password or "") + b"|rendezvous").digest())
+    return Sealer(hkdf(derive_key(secret, password or ""), b"tpf2mp-rendezvous-v2"))
 
 
 def _steam_tunnel(args):
@@ -5636,6 +5637,24 @@ def run_host(sock, my_name, io, code=None, stop=None, drop_after=DROP_AFTER,
                             sock.sendto(_pack(TYPE_KEYX, ans), addr)
                         except OSError:
                             pass
+                    elif ptype == TYPE_HS:
+                        # A joiner asks for this run's epoch (seal.py): the one place a password
+                        # guess can be tested, so the Gate rations it.
+                        if GATE[0] is None or (not xplay[0] and not steamtunnel.is_tunnel_addr(addr) and addr not in peers):
+                            continue
+                        # Steam tunnel peers all share 127.0.0.1 and differ by port
+                        source = addr[:2] if steamtunnel.is_tunnel_addr(addr) else addr[0]
+                        reply, verdict = GATE[0].answer(payload, source)
+                        try:
+                            if reply is not None:
+                                sock.sendto(_pack(TYPE_EDATA, reply), addr)
+                            elif verdict == "wrong" and now - reject_sent.get(addr, 0.0) >= REJECT_PLAIN_EVERY:
+                                reject_sent[addr] = now
+                                log(f"[host] {addr[0]}:{addr[1]} failed the join handshake (wrong password or code)")
+                                sock.sendto(_pack(TYPE_DATA, json.dumps(
+                                    {"t": "reject", "reason": "wrong password"}).encode("utf-8")), addr)
+                        except OSError:
+                            pass
                     elif ptype == TYPE_KEEPALIVE:
                         if addr in peers:
                             peers[addr]["last"] = now
@@ -6916,7 +6935,9 @@ def cmd_host(args):
                 _log(f"[host] could not keep the relay secret: {e}")
     if secret is None:
         secret = os.urandom(SECRET_LEN)
-    SEAL[0] = Sealer(derive_key(secret, args.password or ""))
+    # a fresh epoch per run: a kept secret (relay, dedicated) never keeps the session key
+    base, epoch = derive_key(secret, args.password or ""), os.urandom(EPOCH_LEN)
+    SEAL[0], GATE[0] = Sealer(session_key(base, epoch)), Gate(base, epoch)
     tunnel = _steam_tunnel(args)
     try:
         sock, _profile, code = _observe_and_announce(args.local_port, secret=secret,
@@ -6996,6 +7017,40 @@ STEAM_KEYX_TIMEOUT = 30.0   # joiner: seconds to wait for the host's key over St
 STEAM_KEYX_EVERY = 0.5      # joiner: seconds between offers
 
 
+HANDSHAKE_TIMEOUT = 20      # seconds a joiner asks for the session epoch
+HANDSHAKE_EVERY = 0.5
+
+
+def _join_handshake(conn, base, timeout):
+    """JOINER: prove the base key to the host and get this run's epoch (seal.py).
+    -> (epoch, "") or (None, why)."""
+    sealer, nonce = Sealer(base), os.urandom(16)
+    conn.cipher = sealer                    # the reply comes sealed with the base key
+    deadline = time.time() + timeout
+    next_send = 0.0
+    while time.time() < deadline:
+        if time.time() >= next_send:
+            try:
+                conn.sock.sendto(_pack(TYPE_HS, sealer.seal(hello(nonce))), conn.peer)
+            except OSError:
+                pass
+            next_send = time.time() + HANDSHAKE_EVERY
+        plain = conn.recv(timeout=0.1)
+        if plain is None:
+            continue
+        epoch = epoch_from(plain, nonce)
+        if epoch is not None:
+            return epoch, ""
+        try:
+            msg = json.loads(plain.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            continue
+        if isinstance(msg, dict) and msg.get("t") == "reject":
+            return None, str(msg.get("reason", "rejected"))
+    return None, ("the host did not answer the join: too many wrong passwords just now (wait a minute), "
+                  "or it runs a different multiplayer version")
+
+
 def _steam_key_exchange(sock, ep, timeout):
     """Ask the host at Steam tunnel endpoint ``ep`` for the session secret (steamkey.py).
     Resends the offer until an answer to it arrives; anything else that arrives is
@@ -7049,12 +7104,13 @@ def cmd_join(args):
     if peer.get("stale"):
         _log(f"[join] WARNING: code is {peer['age']}s old -- may be stale")
     steam_only = bool(peer.get("steam_only"))
+    base = None                             # the code's base key (seal.py); None = a plaintext lobby
     if steam_only:
         _log(f"[join] the code is a Steam ID ({peer['candidates']['steam']}): joining through Steam; "
              "the session key comes from the host over Steam")
     elif peer.get("secret"):
-        SEAL[0] = Sealer(derive_key(peer["secret"], args.password or ""))
-        _log("[join] frames are sealed (session key from the code"
+        base = derive_key(peer["secret"], args.password or "")
+        _log("[join] frames are sealed (key from the code"
              + (" + password)" if args.password else ")"))
     else:
         _log("[join] WARNING: this code carries no session secret -- the lobby "
@@ -7088,8 +7144,8 @@ def cmd_join(args):
                     fail = ("no lobby answered through Steam: the host has not opened one, "
                             "or its game does not have this version")
                 else:
-                    SEAL[0] = Sealer(derive_key(secret, args.password or ""))
-                    _log("[join] frames are sealed (session key from the host over Steam"
+                    base = derive_key(secret, args.password or "")
+                    _log("[join] frames are sealed (key from the host over Steam"
                          + (" + password)" if args.password else ")"))
         if fail:
             io.emit({"type": "status", "state": "failed", "detail": fail})
@@ -7149,6 +7205,18 @@ def cmd_join(args):
         return 1
     _log(f"[join] connected to host {conn.peer_str}"
          + (" -- through Steam's networking" if steamtunnel.is_tunnel_addr(conn.peer) else ""))
+    if base is not None:
+        epoch, why = _join_handshake(conn, base, min(args.timeout, HANDSHAKE_TIMEOUT))
+        if epoch is None:
+            io.emit({"type": "status", "state": "failed", "detail": why})
+            io.write_state(state="failed", detail=why)
+            _log(f"[join] FAILED: {why}")
+            conn.close()
+            tunnel.close()
+            if relay is not None:
+                relay.close()
+            return 1
+        SEAL[0] = Sealer(session_key(base, epoch))
     conn.cipher = SEAL[0]
     sim = _impair_client(conn, io.dir, _log)
     if _tcp_backup_on(io.dir) and SEAL[0] is not None:

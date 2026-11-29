@@ -3744,7 +3744,7 @@ static DWORD WINAPI LobbyThread(LPVOID param)
                         // dispatch one event line
                         InterlockedExchange(&g_lobbyReady, 1);   // lobby.py is up and has truncated lobby_in.jsonl
                         char ty[24]; jsonStr(rem, "type", ty, sizeof(ty));
-                        if (strcmp(ty, "code") == 0) { char cd[160]; jsonStr(rem, "code", cd, sizeof(cd)); if (cd[0]) {
+                        if (strcmp(ty, "code") == 0) { char cd[256]; jsonStr(rem, "code", cd, sizeof(cd)); if (cd[0]) {
                             // the lobby re-emits the code on a CROSS-PLAY switch: only the first starts the snapshot
                             if (g_isHost && !InterlockedExchange(&g_codeSeen, 1)) {
                                 if (WorldLoaded()) SyncStart("host: initial world snapshot");
@@ -4524,7 +4524,7 @@ static LRESULT CALLBACK LlKeyboard(int code, WPARAM wp, LPARAM lp)
             bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
             if (vk == VK_BACK) { if (g_joinLen > 0) { g_joinCode[--g_joinLen] = 0; InterlockedExchange(&g_panelDirty, 1); } }
             else if (vk == VK_RETURN) { InterlockedExchange(&g_joinFocus, 0); OnHit(3); }
-            else if (ctrl && vk == 'V') { char buf[128]; if (ClipboardGet(buf, sizeof(buf))) { int j = g_joinLen; for (int i = 0; buf[i] && j < 200; i++) if ((unsigned char)buf[i] > 32) g_joinCode[j++] = buf[i]; g_joinCode[j] = 0; g_joinLen = j; InterlockedExchange(&g_panelDirty, 1); } }
+            else if (ctrl && vk == 'V') { char buf[256]; if (ClipboardGet(buf, sizeof(buf))) { int j = g_joinLen; for (int i = 0; buf[i] && j < 200; i++) if ((unsigned char)buf[i] > 32) g_joinCode[j++] = buf[i]; g_joinCode[j] = 0; g_joinLen = j; InterlockedExchange(&g_panelDirty, 1); } }
             else { char c = vkToChar((int)vk, shift); if (c && c > 32 && g_joinLen < 200) { g_joinCode[g_joinLen++] = c; g_joinCode[g_joinLen] = 0; InterlockedExchange(&g_panelDirty, 1); } }
         }
         else if (wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN) {

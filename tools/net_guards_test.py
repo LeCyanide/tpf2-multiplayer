@@ -31,7 +31,7 @@ def check(name, cond, extra=""):
 
 # ---- 1. the replay window ----
 s = seal.Sealer(seal.derive_key(b"k" * 16))
-salt = b"abcd"
+salt = b"abcd" * 4                    # a sender salt is seal.SALT_LEN bytes
 accept = lambda c: s._accept_nonce(salt + struct.pack("!I", c))   # noqa: E731
 t0 = time.time()
 results = [accept(c) for c in (1, 2, 0xFFFFFFFF, 5, 0xFFFFFFFF, 0xFFFFFFFE)]

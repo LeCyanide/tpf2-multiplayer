@@ -32,6 +32,8 @@ python3 -c 'import stun' 2>/dev/null || pip3 install --quiet --break-system-pack
 # the mod list of a stored save is zstd-compressed inside the .sav (modshare.save_mod_list); without
 # this module the relay advertised every stored world as needing no mods until 2026-09-16
 python3 -c 'import zstandard' 2>/dev/null || pip3 install --quiet --break-system-packages zstandard
+# netpunch/seal.py: the version pinned in netpunch/requirements.txt
+pip3 install --quiet --break-system-packages cryptography==50.0.2
 id -u tpf2mp >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin tpf2mp
 mkdir -p /var/lib/tpf2mp/relay /etc/tpf2mp
 chown -R tpf2mp:tpf2mp /var/lib/tpf2mp

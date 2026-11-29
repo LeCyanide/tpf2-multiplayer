@@ -42,10 +42,10 @@ A code is base32 (RFC 4648, padding stripped) of a small binary profile
 | 12 | session secret (if flagged) |
 
 A typical host code is 47 characters. With a lobby password the code is **locked**:
-`0xFF | timestamp | ciphertext | tag`, where the key is PBKDF2-HMAC-SHA256 over the
-password (600,000 iterations, salted with the timestamp). A locked code reveals nothing
-but its age; a wrong or missing password fails at decode time. A locked host code is
-about 74 characters.
+`0xFE | timestamp | salt(8) | ciphertext+tag`, ChaCha20-Poly1305 under an scrypt key of the
+password (N=2^17, salted with the timestamp and salt). A locked code reveals nothing but
+its age; a wrong or missing password fails at decode time. A locked host code is about 87
+characters. A code locked by a version before this one (`0xFF`) is refused with a message.
 
 - A normal host gets a new secret, so a new code, on every launch.
 - A dedicated relay keeps its secret in `relay_secret.bin`, so its code stays valid
@@ -200,8 +200,17 @@ Every packet is `NP1:` + a one-byte type + payload; anything else is ignored.
 | `H` / `A` / `C` | HELLO (8-byte token) / ACK (echoes it) / CONNECTED |
 | `K` | keepalive, every 15 s on punched links |
 | `E` | sealed data (the normal case) |
+| `P` | a joiner's join handshake, sealed with the base key (below) |
+| `X` | the Steam-code key exchange |
 | `D` | plaintext data: accepted only for save chunks, in an unsealed session, or (by a joiner that is not yet meshed) a "wrong password" reject |
 | `S` | signed-only data (defined, not sent) |
+
+**Join handshake** (`seal.py`). The secret and password make a base key. Each run of the
+host draws a random epoch; game traffic is sealed with `HKDF(base, epoch)`. Once punched, a
+joiner sends `P` = `seal_base("TPH1" || nonce)` every 0.5 s; the host answers `E` =
+`seal_base("TPE1" || nonce || epoch)`. Failed attempts are rationed (`seal.GuessLimit`).
+A sealed frame is `salt(16) | counter(4) | ChaCha20-Poly1305 ciphertext+tag`. Both ends
+need a version with this handshake.
 
 A data payload starting with `{` is a JSON lobby message, `NPF1` a save chunk, `g` a
 game frame, `r` a relay envelope.
@@ -425,7 +434,9 @@ python lobby.py --selftest            # host + 2 joiners + a late joiner: roster
 python lobby.py --selftest-transfer   # save transfer, clean and with 8% / 15% loss, plus a retry
 python lobby.py --selftest-relay      # game frames through the relay, both directions
 python lobby.py --selftest-mesh       # host + 3 sealed joiners, every frame arrives once
-python seal.py                        # sealing: round trip, tamper, replay, reorder
+python seal.py                        # sealing: round trip, tamper, replay, reorder, handshake, guess limit
+python steamkey.py                    # the Steam-code key exchange
+python ..\tools\test_join_handshake.py # a real host loop admits, refuses and rations joiners
 python mesh.py                        # three mesh nodes
 python connect.py selftest            # code format and a loopback connect race
 python ..\tools\relay_selftest.py     # real processes, dedicated relay (needs internet)
@@ -466,10 +477,10 @@ installs a VPN or depends on the master server's relay.
   that does not come from a tunnel endpoint is not answered (it is logged
   once every few seconds). A Steam ID is public, so it cannot carry the
   session secret the classic code does. The joiner gets the secret over the
-  tunnel instead, in a Diffie-Hellman exchange (`steamkey.py`, packet type
-  `X`, RFC 3526 group 14) that the host answers only from tunnel endpoints.
-  The frame key is still `derive_key(secret, password)`, so a lobby password
-  works as before. `connect.steam_code_id` accepts 17 digits in the
+  tunnel instead, in an X25519 exchange (`steamkey.py`, packet type
+  `X`) that the host answers only from tunnel endpoints.
+  The base key is still `derive_key(secret, password)`, so a lobby password
+  works as with any code. `connect.steam_code_id` accepts 17 digits in the
   individual-account range or a pasted `steamcommunity.com/profiles/` URL.
   **CROSS-PLAY** (`--crossplay` at start, or `{"cmd":"crossplay","on":...}`
   live) opens the gate and switches the shown and published code to the

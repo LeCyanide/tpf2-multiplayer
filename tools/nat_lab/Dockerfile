@@ -4,4 +4,4 @@ FROM python:3.12-slim
 RUN apt-get update \
  && apt-get install -y --no-install-recommends iptables iproute2 procps conntrack \
  && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir pystun3 zstandard
+RUN pip install --no-cache-dir pystun3 zstandard cryptography==50.0.2

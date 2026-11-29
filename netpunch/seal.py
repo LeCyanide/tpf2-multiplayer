@@ -1,101 +1,114 @@
 #!/usr/bin/env python3
 """
-seal.py -- encrypt + authenticate every NP1 DATA frame (stdlib only).
+seal.py -- encrypt + authenticate every NP1 DATA frame, and admit joiners.
 
-The lobby CODE now carries a random 12-byte session secret (connect.py). Every
-member derives the same key from it, plus an OPTIONAL password typed in the
-menu; frames are then sealed as NP1 type 'E' instead of plain 'D':
+Standard algorithms from the `cryptography` library, nothing home-made:
+ChaCha20-Poly1305 (RFC 8439), HKDF-SHA256 (RFC 5869), scrypt (RFC 7914).
 
-    E-frame payload = nonce(8) || ciphertext || tag(16)
-    nonce           = sender salt(4, random per process) || counter(4)
-    keystream       = SHA256(enc_key || nonce || block#)  (32 B per block)
-    tag             = HMAC-SHA256(mac_key, nonce || ciphertext)[:16]
+The lobby CODE carries a random 12-byte session secret (connect.py). With the
+OPTIONAL lobby password it makes the BASE key (derive_key). The base key seals
+only the join handshake and the rendezvous knock. Each host run also draws a
+random 16-byte epoch; game traffic uses session_key(base, epoch), so frames
+captured from an earlier run of the same code (a dedicated server keeps its
+secret) open nowhere.
 
-Encrypt-then-MAC with separate sub-keys; per-sender replay window (64 frames,
-bitmap) so a captured frame cannot be replayed. Anyone who did not see the
-code (or, with a password, did not know it) can neither read nor inject
-frames -- an address alone is no longer enough. The frozen netpunch.exe needs
-no new dependency: hashlib + hmac only. Throughput is ~25 MB/s per core, far
-above the transport, and game frames are tiny.
+    handshake  joiner -> host   NP1 'P'  seal_base("TPH1" || nonce16)
+               host -> joiner   NP1 'E'  seal_base("TPE1" || nonce16 || epoch16)
 
-This is a pragmatic construction, not a reviewed AEAD; it is the fix for
-"plaintext, unauthenticated UDP" in a friends-and-Discord threat model.
+The handshake is the only place a password guess can be tested, so Gate limits
+how often it answers.
+
+    E-frame payload = sender salt(16, random per process) || counter(4) || ciphertext+tag
+    sender key      = HKDF(key, salt=sender salt); 96-bit nonce = 0(8) || counter
+
+A key per sender salt means two members can never share a key+nonce. Per-sender
+replay window. Still true: every member holds the same session key, so a member
+can impersonate another, and there is no forward secrecy.
 """
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import os
 import struct
 import threading
+import time
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 SECRET_LEN = 12
-NONCE_LEN = 8
+SALT_LEN = 16
+NONCE_LEN = SALT_LEN + 4        # sender salt || counter, as it travels
 TAG_LEN = 16
+EPOCH_LEN = 16
 WINDOW = 1024   # frames per sender salt (64 until 2026-09-22: see Sealer.sign)
+SCRYPT_N = 2 ** 17              # OWASP's scrypt minimum: N=2^17, r=8, p=1 (128 MB)
 
-# Domain separator for sign()/unsign(). Without it a signed (plaintext) frame
-# and a sealed (encrypted) frame share one MAC construction, so either could
-# be presented to the other's verifier. The transport already tells them apart
-# by frame type, but the crypto should not depend on that.
-SIGN_DOMAIN = b"sign"
+# sign()/unsign() authenticate the body as AEAD associated data under this prefix
+SIGN_DOMAIN = b"sign"
+
+HELLO_MAGIC = b"TPH1"
+EPOCH_MAGIC = b"TPE1"
+
+
+def hkdf(key: bytes, info: bytes, salt: bytes | None = None) -> bytes:
+    return HKDF(algorithm=SHA256(), length=32, salt=salt, info=info).derive(key)
+
+
+def scrypt(password: str, salt: bytes) -> bytes:
+    return Scrypt(salt=salt, length=32, n=SCRYPT_N, r=8, p=1).derive(password.encode("utf-8"))
 
 
 def derive_key(secret: bytes, password: str = "") -> bytes:
-    return hashlib.sha256(b"tpf2mp-seal-v1|" + bytes(secret) + b"|"
-                          + (password or "").encode("utf-8")).digest()
+    """The BASE key of a code (and password)."""
+    ikm = bytes(secret)
+    if password:
+        ikm += scrypt(password, b"tpf2mp-pw-v2|" + bytes(secret))
+    return hkdf(ikm, b"tpf2mp-seal-v2")
 
 
-def _keystream(enc_key: bytes, nonce: bytes, n: int) -> bytes:
-    out = bytearray()
-    i = 0
-    while len(out) < n:
-        out += hashlib.sha256(enc_key + nonce + struct.pack("!I", i)).digest()
-        i += 1
-    return bytes(out[:n])
-
-
-def _xor(a: bytes, b: bytes) -> bytes:
-    return (int.from_bytes(a, "big") ^ int.from_bytes(b, "big")).to_bytes(len(a), "big") if a else b""
+def session_key(base: bytes, epoch: bytes) -> bytes:
+    """The key game traffic is sealed with during one run of the host."""
+    return hkdf(base, b"tpf2mp-session-v2", salt=bytes(epoch))
 
 
 class Sealer:
     """One per process; shared by every socket owner (thread-safe counter)."""
 
     def __init__(self, key: bytes):
-        self.enc_key = hashlib.sha256(key + b"|enc").digest()
-        self.mac_key = hashlib.sha256(key + b"|mac").digest()
-        self.salt = os.urandom(4)
+        self._key = bytes(key)
+        self.salt = os.urandom(SALT_LEN)
         self.ctr = 0
-        self.bulk_salt = os.urandom(4)   # sign()'s own nonce space: its own replay window at the receiver
+        self.bulk_salt = os.urandom(SALT_LEN)   # sign()'s own nonce space: its own replay window at the receiver
         self.bulk_ctr = 0
         self._lock = threading.Lock()
+        self._aeads = {}            # sender salt -> cipher; a stranger's salt is kept only once it verified
         self._windows = {}          # sender salt -> [highest, bitmap]
         self.rejected = 0
         self.too_old = 0            # of those: outside the replay window (logged by the lobby)
+
+    def _aead(self, salt: bytes):
+        return self._aeads.get(salt) or ChaCha20Poly1305(hkdf(self._key, b"tpf2mp-sender-v2", salt=salt))
+
+    @staticmethod
+    def _iv(nonce: bytes) -> bytes:
+        return bytes(8) + nonce[SALT_LEN:]
 
     def seal(self, plain: bytes) -> bytes:
         with self._lock:
             self.ctr += 1
             if self.ctr > 0xFFFFFFFF:
-                # This used to be `(self.ctr + 1) & 0xFFFFFFFF`, which wraps the
-                # counter back to 0 under an UNCHANGED salt. The nonce is
-                # salt(4)||counter(4) and the keystream is a pure function of
-                # it, so that repeats a keystream -- and two ciphertexts under
-                # one keystream XOR to give away both plaintexts. Roll a fresh
-                # salt instead: the nonce is 64 bits and this counter is the
-                # only place it can ever collide.
-                # Cheap on the receiving side too: it keys its replay window on
-                # the salt, so a new salt just opens a new window -- one extra
-                # dict entry per 2^32 frames, which at game-frame rates is
-                # never.
-                self.salt = os.urandom(4)
+                # never wrap the counter under one salt: that repeats a nonce. A new
+                # salt is a new key, and a new replay window at the receiver.
+                self.salt = os.urandom(SALT_LEN)
                 self.ctr = 1
             nonce = self.salt + struct.pack("!I", self.ctr)
-        ct = _xor(plain, _keystream(self.enc_key, nonce, len(plain)))
-        tag = hmac.new(self.mac_key, nonce + ct, hashlib.sha256).digest()[:TAG_LEN]
-        return nonce + ct + tag
+        salt = nonce[:SALT_LEN]
+        aead = self._aeads[salt] = self._aead(salt)
+        return nonce + aead.encrypt(self._iv(nonce), plain, None)
 
     # -- authenticate-only (no encryption) ---------------------------------- #
     # For BULK SAVE CHUNKS only. Same nonce, same replay window, same tag --
@@ -129,12 +142,12 @@ class Sealer:
         with self._lock:
             self.bulk_ctr += 1
             if self.bulk_ctr > 0xFFFFFFFF:
-                self.bulk_salt = os.urandom(4)
+                self.bulk_salt = os.urandom(SALT_LEN)
                 self.bulk_ctr = 1
             nonce = self.bulk_salt + struct.pack("!I", self.bulk_ctr)
-        tag = hmac.new(self.mac_key, SIGN_DOMAIN + nonce + plain,
-                       hashlib.sha256).digest()[:TAG_LEN]
-        return nonce + plain + tag
+        salt = nonce[:SALT_LEN]
+        aead = self._aeads[salt] = self._aead(salt)
+        return nonce + plain + aead.encrypt(self._iv(nonce), b"", SIGN_DOMAIN + plain)
 
     def unsign(self, data: bytes):
         """-> plaintext, or None (bad tag / replay / malformed)."""
@@ -142,19 +155,25 @@ class Sealer:
             self.rejected += 1
             return None
         nonce, body, tag = data[:NONCE_LEN], data[NONCE_LEN:-TAG_LEN], data[-TAG_LEN:]
-        want = hmac.new(self.mac_key, SIGN_DOMAIN + nonce + body,
-                        hashlib.sha256).digest()[:TAG_LEN]
-        if not hmac.compare_digest(want, tag):
-            self.rejected += 1
-            return None
-        if not self._accept_nonce(nonce):
+        if self._verify(nonce, tag, SIGN_DOMAIN + body) is None or not self._accept_nonce(nonce):
             return None
         return body
+
+    def _verify(self, nonce: bytes, ct: bytes, aad):
+        salt = nonce[:SALT_LEN]
+        aead = self._aead(salt)
+        try:
+            plain = aead.decrypt(self._iv(nonce), ct, aad)
+        except InvalidTag:
+            self.rejected += 1
+            return None
+        self._aeads[salt] = aead
+        return plain
 
     # Replay window, shared by open() and unsign() so a frame of either kind
     # can only be accepted once per (sender salt, counter).
     def _accept_nonce(self, nonce: bytes) -> bool:
-        salt, ctr = nonce[:4], struct.unpack("!I", nonce[4:])[0]
+        salt, ctr = nonce[:SALT_LEN], struct.unpack("!I", nonce[SALT_LEN:])[0]
         with self._lock:
             w = self._windows.get(salt)
             if w is None:
@@ -181,14 +200,69 @@ class Sealer:
         if len(data) < NONCE_LEN + TAG_LEN:
             self.rejected += 1
             return None
-        nonce, ct, tag = data[:NONCE_LEN], data[NONCE_LEN:-TAG_LEN], data[-TAG_LEN:]
-        want = hmac.new(self.mac_key, nonce + ct, hashlib.sha256).digest()[:TAG_LEN]
-        if not hmac.compare_digest(want, tag):
-            self.rejected += 1
+        nonce = data[:NONCE_LEN]
+        plain = self._verify(nonce, data[NONCE_LEN:], None)
+        if plain is None or not self._accept_nonce(nonce):
             return None
-        if not self._accept_nonce(nonce):
-            return None
-        return _xor(ct, _keystream(self.enc_key, nonce, len(ct)))
+        return plain
+
+
+# --------------------------------------------------------------------------- #
+# The join handshake
+# --------------------------------------------------------------------------- #
+class GuessLimit:
+    """Token buckets for FAILED handshakes: one per source, one for everybody."""
+    PER_SOURCE = (5.0, 1 / 10.0)    # burst, refill per second
+    EVERYONE = (20.0, 1.0)          # so new ports or addresses buy nothing
+
+    def __init__(self):
+        self._buckets = {}          # source -> [tokens, last]; None = everyone
+
+    def _bucket(self, key, now):
+        burst, rate = self.EVERYONE if key is None else self.PER_SOURCE
+        b = self._buckets.setdefault(key, [burst, now])
+        b[0] = min(burst, b[0] + (now - b[1]) * rate)
+        b[1] = now
+        return b
+
+    def allow(self, source, now):
+        return self._bucket(None, now)[0] >= 1 and self._bucket(source, now)[0] >= 1
+
+    def failed(self, source, now):
+        self._bucket(None, now)[0] -= 1
+        self._bucket(source, now)[0] -= 1
+
+
+class Gate:
+    """HOST: answers join handshakes for one run."""
+
+    def __init__(self, base: bytes, epoch: bytes):
+        self.sealer = Sealer(base)
+        self.epoch = epoch
+        self.limit = GuessLimit()
+
+    def answer(self, payload: bytes, source, now=None):
+        """-> (reply or None, "ok" | "wrong" | "limited")."""
+        now = time.monotonic() if now is None else now
+        if not self.limit.allow(source, now):
+            return None, "limited"          # not even checked: no answer to learn from
+        plain = self.sealer.open(payload)
+        if plain is None or len(plain) != 4 + 16 or not plain.startswith(HELLO_MAGIC):
+            self.limit.failed(source, now)
+            return None, "wrong"
+        return self.sealer.seal(EPOCH_MAGIC + plain[4:] + self.epoch), "ok"
+
+
+def hello(nonce: bytes) -> bytes:
+    """JOINER: the plaintext to seal with the base key."""
+    return HELLO_MAGIC + nonce
+
+
+def epoch_from(plain: bytes, nonce: bytes):
+    """JOINER: the epoch from an opened reply to OUR nonce, or None."""
+    if len(plain) == 4 + 16 + EPOCH_LEN and plain[:20] == EPOCH_MAGIC + nonce:
+        return plain[20:]
+    return None
 
 
 def selftest():
@@ -254,7 +328,29 @@ def selftest():
         ok = False; print("[seal] FAIL chunk reorder within the window rejected")
     if rcv.unsign(chunks[0]) is not None:
         ok = False; print("[seal] FAIL a chunk older than the window was accepted")
-    import time
+    # the handshake: only the right base key gets the epoch, and only for its nonce
+    base, epoch, nonce = derive_key(b"s" * SECRET_LEN, "pw"), os.urandom(EPOCH_LEN), os.urandom(16)
+    gate, joiner = Gate(base, epoch), Sealer(base)
+    reply, verdict = gate.answer(joiner.seal(hello(nonce)), "a", now=0.0)
+    if verdict != "ok" or epoch_from(joiner.open(reply), nonce) != epoch:
+        ok = False; print("[seal] FAIL handshake")
+    if epoch_from(Sealer(base).open(reply), os.urandom(16)) is not None:
+        ok = False; print("[seal] FAIL an old reply answered a new nonce")
+    wrong = Sealer(derive_key(b"s" * SECRET_LEN, "no"))
+    verdicts = [gate.answer(wrong.seal(hello(nonce)), "a", now=1.0)[1] for _ in range(8)]
+    if verdicts != ["wrong"] * 5 + ["limited"] * 3:
+        ok = False; print(f"[seal] FAIL per-source guess limit: {verdicts}")
+    if gate.answer(joiner.seal(hello(nonce)), "a", now=1.0)[1] != "limited":
+        ok = False; print("[seal] FAIL a limited source was still checked")
+    many = [gate.answer(wrong.seal(hello(nonce)), i, now=1.0)[1] for i in range(40)]
+    if many.count("wrong") > 20:
+        ok = False; print("[seal] FAIL changing source escapes the limit")
+    if gate.answer(joiner.seal(hello(nonce)), "b", now=60.0)[1] != "ok":
+        ok = False; print("[seal] FAIL the limit never refills")
+    # frames from one run of the host do not open in the next
+    old = Sealer(session_key(base, epoch)).seal(b"start")
+    if Sealer(session_key(base, os.urandom(EPOCH_LEN))).open(old) is not None:
+        ok = False; print("[seal] FAIL a frame from another run was accepted")
     t0 = time.time(); n = 0
     while time.time() - t0 < 0.5:
         b.open(a.seal(b"x" * 1200)); n += 1
