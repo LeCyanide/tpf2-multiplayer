@@ -172,6 +172,7 @@ import collections
 import hashlib
 import secrets
 import itertools
+import ipaddress
 import json
 import os
 import re
@@ -697,29 +698,87 @@ def _boost_socket_buffers(sock):
 # lines are the same peer. Set TPF2MP_LOG_IPS=1 when you genuinely need the full
 # address to debug a NAT problem.
 _IPV4_RE = re.compile(r"\b(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})\b")
+# A run of hex and colons. Connection lines print IPv6 as the address alone
+# ([2001:db8::1]:port) and as peer_str, which glues the port on (2001:db8::1:29471).
+_IPV6_RE = re.compile(r"(?i)(?<![0-9a-f:])([0-9a-f:]{3,})(?![0-9a-f:.])")
+# SteamID64 of an individual account: 76561197960265728 + account id (< 2^32).
+_STEAM_RE = re.compile(r"\b(7656119\d{10})\b")
+_STEAM_BASE = 76561197960265728
 _SHOW_IPS = os.environ.get("TPF2MP_LOG_IPS", "") == "1"
 
 
-def redact(text):
-    """Mask the host part of every IPv4 address in ``text``.
+def _ipv4_public(head):
+    if head.startswith(("127.", "10.", "192.168.")) or head.startswith("169.254."):
+        return False
+    if head.startswith("172."):
+        second = int(head.split(".")[1] or 0)
+        if 16 <= second <= 31:
+            return False
+    return True
 
-    Loopback and the RFC1918 ranges are left alone -- 127.0.0.1 and 192.168.x.y
+
+def _mask_ipv6(text):
+    """Mask a public IPv6 address, keeping its /48 so two peers stay distinct.
+
+    Loopback, link-local and unique-local addresses are left as written.
+    """
+    def repl(m):
+        raw = m.group(1)
+        if raw.count(":") < 2:
+            return raw
+        port = None
+        try:
+            addr = ipaddress.IPv6Address(raw)
+        except ValueError:
+            head, sep, tail = raw.rpartition(":")
+            if not (sep and tail.isdigit() and int(tail) < 65536 and head.count(":") >= 2):
+                return raw
+            try:
+                addr = ipaddress.IPv6Address(head)
+            except ValueError:
+                return raw
+            port = tail
+        if addr.ipv4_mapped is not None or addr.is_loopback or addr.is_link_local \
+                or addr.is_private or addr.is_unspecified:
+            return raw
+        groups = addr.exploded.split(":")
+        shown = ":".join((g.lstrip("0") or "0") for g in groups[:3]) + "::x"
+        return shown if port is None else shown + ":" + port
+
+    return _IPV6_RE.sub(repl, text)
+
+
+def _mask_steam(text):
+    """Mask a SteamID64. The id is public on a profile page, and it is still a
+    person's handle in a log that gets pasted into a bug report."""
+    def repl(m):
+        s = m.group(1)
+        v = int(s)
+        if not (_STEAM_BASE < v < _STEAM_BASE + (1 << 32)):
+            return s
+        return s[:7] + "xxxxxx" + s[-4:]
+
+    return _STEAM_RE.sub(repl, text)
+
+
+def redact(text):
+    """Mask public IPv4, public IPv6 and SteamIDs in ``text``.
+
+    Loopback and the private ranges are left alone -- 127.0.0.1 and 192.168.x.y
     identify nobody, and masking them makes local debugging harder for no gain.
+    Set TPF2MP_LOG_IPS=1 to keep every address and Steam ID in full.
     """
     if _SHOW_IPS:
         return text
+    text = _mask_ipv6(str(text))
 
     def mask(m):
         head = m.group(1)
-        if head.startswith(("127.", "10.", "192.168.")) or head.startswith("169.254."):
+        if not _ipv4_public(head):
             return m.group(0)
-        if head.startswith("172."):
-            second = int(head.split(".")[1] or 0)
-            if 16 <= second <= 31:
-                return m.group(0)
         return head + ".x"
 
-    return _IPV4_RE.sub(mask, str(text))
+    return _mask_steam(_IPV4_RE.sub(mask, text))
 
 
 _log_sinks = []       # callables(line): the log forwarder taps every line

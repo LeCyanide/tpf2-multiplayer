@@ -67,6 +67,29 @@ lobby._log_sinks.remove(got.append)
 check("a connect.py line run by the lobby reaches the merged log, its IP masked",
       got == ["[race] WON on v4 via 203.0.113.x:4000"], str(got))
 
+# Connection-phase lines (observe / bulk / connect) also carry a public IPv6
+# and a Steam ID. The merged log masks those the same way, unless TPF2MP_LOG_IPS=1.
+line = ("[observe] candidates={'public_v4': '203.0.113.9:29471', "
+        "'v6': '[2606:4700:4700::1111]:29471', 'steam': '76561198000000000'} "
+        "[bulk] refused a TCP connection from 2606:4700::5 "
+        "[connect] CONNECTED peer=2606:4700:4700::1111:40000 "
+        "[steam] transport ready: this is 76561197960265729")
+masked = lobby.redact(line)
+check("a public IPv6 in an observe/connect line is masked",
+      "2606:4700:4700::1111" not in masked and "2606:4700::5" not in masked
+      and "2606:4700:4700::x" in masked, masked)
+check("a Steam ID in a connection line is masked",
+      "76561198000000000" not in masked and "76561197960265729" not in masked and "7656119xxxxxx" in masked, masked)
+check("a public IPv4 in the same line is still masked", "203.0.113.9" not in masked and "203.0.113.x" in masked, masked)
+check("loopback and a private address are left as written",
+      lobby.redact("[connect] CONNECTED peer=127.0.0.1:29471 lan 192.168.0.10 fe80::1")
+      == "[connect] CONNECTED peer=127.0.0.1:29471 lan 192.168.0.10 fe80::1")
+lobby._SHOW_IPS = True
+try:
+    check("TPF2MP_LOG_IPS=1 leaves the address and the Steam ID in full", lobby.redact(line) == line)
+finally:
+    lobby._SHOW_IPS = False
+
 print()
 if fails:
     print(f"{len(fails)} FAILED")
