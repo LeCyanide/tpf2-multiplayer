@@ -14,8 +14,6 @@ SKIP = {
     "test_master_tls.py": "talks to an online service",
     "test_workshop_subscribe.py": "drives Steam",
     "test_native_sync_engine.py": "needs a running game",
-    "hotjoin_order_bytes_test.py": "stale: expects 7 patch sites, the source has 9",
-    "hotjoin_stage_test.py": "flaky: passes on some runs only",
     "shared_infra_test.py": "needs the unicorn package",
 }
 
