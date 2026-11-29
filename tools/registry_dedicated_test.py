@@ -42,7 +42,8 @@ def main():
         got_token, rows = modshare.read_registry()
         assert got_token == token, "the token a pending receipt waits for is kept"
         assert set(rows) == {"2403182754", "1954591986"}, rows
-        assert Path(rows["2403182754"]) == (data / "workshop" / "2403182754").resolve()
+        # both resolved: a CI temp folder has an 8.3 short name (RUNNER~1)
+        assert Path(rows["2403182754"]).resolve() == (data / "workshop" / "2403182754").resolve()
 
         lobby._publish_registry_at_start(log.append)   # a player's host: nothing until a save
         assert modshare.read_registry()[1] == {}, modshare.read_registry()

@@ -42,6 +42,10 @@ int main() {
     HGLRC rc = wglCreateContext(dc);
     if (!rc || !wglMakeCurrent(dc, rc)) { puts("SKIP: no OpenGL context on this machine"); return 0; }
     HMODULE gl = GetModuleHandleW(L"opengl32.dll");
+    typedef const unsigned char* (WINAPI* GetStringFn)(GLenum);
+    auto getString = (GetStringFn)GetProcAddress(gl, "glGetString");
+    const char* ver = (const char*)getString(0x1F02);   // GL_VERSION; a VM without a GPU driver has 1.1
+    if (!ver || ver[0] < '3') { printf("SKIP: OpenGL %s here, the overlay needs 3.0+\n", ver ? ver : "?"); return 0; }
     auto clearColor = (ClearColorFn)GetProcAddress(gl, "glClearColor");
     auto clear = (ClearFn)GetProcAddress(gl, "glClear");
     auto readPixels = (ReadPixelsFn)GetProcAddress(gl, "glReadPixels");
