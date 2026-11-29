@@ -3774,13 +3774,13 @@ def _clear_stale_incoming(directory, log=_log):
 # --------------------------------------------------------------------------- #
 # PUBLISH: the OpenTTD-style public list (netpunch/masterserver.py)
 # --------------------------------------------------------------------------- #
-LOBBY_VERSION = "0.7.1.5"
+LOBBY_VERSION = "0.7.1.100"     # this fork: the encryption and join handshake changed the wire
 # The release this lobby ships in (installer/VERSION). A release that changes
 # nothing on the wire keeps LOBBY_VERSION (0.7.1.6 still speaks 0.7.1.5), so
 # a mismatch message names releases: a 0.7.1.6 player told "you have 0.7.1.5"
 # thought the message was wrong and missed that the OTHER side was out of date.
 # The join, welcome and roster carry it as "release"; the gate stays LOBBY_VERSION.
-RELEASE_VERSION = "0.7.1.7"
+RELEASE_VERSION = "0.7.1.100"
 VERSION_MISMATCH = "Multiplayer version mismatch"
 
 

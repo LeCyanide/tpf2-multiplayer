@@ -14,15 +14,11 @@ import lobby
 
 
 class VersionGateTest(unittest.TestCase):
-    def test_0717_keeps_the_0715_lobby(self):
-        # 0.7.1.6 and 0.7.1.7 changed nothing on the wire or in the world, so they keep
-        # the 0.7.1.5 lobby version: a 0.7.1.6 dedicated server or native Linux player
-        # (0.7.1.7 has no Linux build) and 0.7.1.7 players play together. The "release"
-        # field 0.7.1.7 adds is informational. Bump LOBBY_VERSION with the next protocol change.
-        self.assertEqual(lobby.LOBBY_VERSION, "0.7.1.5")
-        self.assertIsNone(lobby.version_rejection("0.7.1.5"))
-        self.assertIsNone(lobby.version_rejection("0.7.1.5", "0.7.1.6"))
-        self.assertIsNone(lobby.version_rejection("0.7.1.5", "0.7.1.7"))
+    def test_fork_build_does_not_pair_with_upstream(self):
+        # 0.7.1.100 changed the wire (seal.py), so no upstream 0.7.1.x may be admitted.
+        self.assertEqual(lobby.LOBBY_VERSION, "0.7.1.100")
+        for upstream in ("0.7.1.5", "0.7.1.6", "0.7.1.7"):
+            self.assertIsNotNone(lobby.version_rejection(upstream))
 
     def test_release_version_is_the_installer_version(self):
         # The mismatch message names this; a release bump that forgets it fails here.
@@ -34,7 +30,6 @@ class VersionGateTest(unittest.TestCase):
         reason = lobby.version_rejection("0.7.1.4")
         self.assertIn(f"you have {lobby.RELEASE_VERSION};", reason)
         self.assertIn("the other side has 0.7.1.4.", reason)
-        self.assertNotIn(f"you have {lobby.LOBBY_VERSION};", reason)
         # a newer peer names its release, which can differ from its lobby version
         self.assertIn("the other side has 0.7.2.1.", lobby.version_rejection("0.7.2", "0.7.2.1"))
         self.assertIn("the other side has unknown (older build).", lobby.version_rejection(None))
@@ -45,10 +40,10 @@ class VersionGateTest(unittest.TestCase):
 
     def test_old_hosts_reject_names_this_release(self):
         # The exact text a 0.7.1.4 host sends a joiner whose lobby version is 0.7.1.5.
-        old = ("Multiplayer version mismatch: you have 0.7.1.5; the host has "
+        old = (f"Multiplayer version mismatch: you have {lobby.LOBBY_VERSION}; the host has "
                "0.7.1.4. Install the same multiplayer version on both sides.")
         self.assertEqual(lobby.own_release_in_reject(old),
-                         old.replace("you have 0.7.1.5;", f"you have {lobby.RELEASE_VERSION};"))
+                         old.replace(f"you have {lobby.LOBBY_VERSION};", f"you have {lobby.RELEASE_VERSION};"))
         for other in ("wrong password", "lobby full", None, 5):
             self.assertEqual(lobby.own_release_in_reject(other), other)
 
@@ -137,7 +132,7 @@ class VersionGateTest(unittest.TestCase):
                     self.assertEqual(conn.sent[0]["release"], lobby.RELEASE_VERSION)
 
     def test_client_shows_its_release_in_an_old_hosts_reject(self):
-        old = ("Multiplayer version mismatch: you have 0.7.1.5; the host has "
+        old = (f"Multiplayer version mismatch: you have {lobby.LOBBY_VERSION}; the host has "
                "0.7.1.4. Install the same multiplayer version on both sides.")
         with tempfile.TemporaryDirectory() as root:
             class Connection:
