@@ -814,6 +814,8 @@ def install_mod_zip(data, mod_id, version, log=None, progress=None):
             # No entry-count or byte cap (50000 files / 512 MB until
             # 2026-09-16). The one real bound is the disk: refuse, loudly,
             # what would not fit rather than fail half way through.
+            # Zip-slip checks are _zip_entries_safe, the same ones install_mod_zips uses.
+            entries = _zip_entries_safe(z, tmp)
             declared = sum(i.file_size for i in z.infolist())
             try:
                 free = shutil.disk_usage(os.path.dirname(os.path.abspath(tmp))).free
@@ -821,16 +823,9 @@ def install_mod_zip(data, mod_id, version, log=None, progress=None):
                 free = None
             if free is not None and declared > free:
                 raise ValueError(f"mod unpacks to {declared} B but only {free} B are free")
-            log(f"[mods] unpacking {mod_id}_{version}: {len(z.infolist())} entries, {declared} B")
-            base = os.path.realpath(tmp)
-            for info in z.infolist():
-                n = info.filename.replace("\\", "/")
-                if n.startswith("/") or ".." in n.split("/") or ":" in n:
-                    raise ValueError(f"unsafe path in zip: {n!r}")
-                dest = os.path.realpath(os.path.join(tmp, n))
-                if not dest.startswith(base + os.sep) and dest != base:
-                    raise ValueError(f"path escapes the target: {n!r}")
-                if n.endswith("/"):
+            log(f"[mods] unpacking {mod_id}_{version}: {len(entries)} entries, {declared} B")
+            for info, dest, is_dir in entries:
+                if is_dir:
                     os.makedirs(dest, exist_ok=True)
                     continue
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -853,7 +848,13 @@ def install_mod_zip(data, mod_id, version, log=None, progress=None):
 
 def _zip_entries_safe(z, tmp):
     """[(info, dest, is_dir)] for every entry of ``z`` under ``tmp``; ValueError
-    on a path that would leave it."""
+    on a path that would leave it.
+
+    The only zip-slip check. ``install_mod_zip`` and ``install_mod_zips`` both
+    extract through this, so a traversal rejected for one unpack is rejected
+    for the other: an absolute path, a ``..`` component, a drive prefix, or a
+    path whose real location is outside ``tmp``.
+    """
     base = os.path.realpath(tmp)
     out = []
     for info in z.infolist():
