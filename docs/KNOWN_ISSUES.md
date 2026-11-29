@@ -40,11 +40,6 @@ the entry goes.
 
 ## Lobby and relay
 
-- **Joiners on one LAN rarely link directly** *(from the code)*. The panel starts joiners with
-  `--local-port 0`, so a joiner's LAN candidate carries port 0 and joiners behind the same
-  router reach each other only through NAT hairpinning, otherwise via the host.
-- **A relay lobby's leader cannot toggle PUBLIC** *(from the code)*: the lobby ignores the
-  `publish` command from anyone but a host.
 - **`lobby_proc.log` contains addresses** from the connection phase; the merged
   `lobby_peers.log` redacts its own lines only. Mind that when attaching logs to a report.
 - **A player already inside a game loads the shared save by hand.** At the title menu the panel
