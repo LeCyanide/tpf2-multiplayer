@@ -4,15 +4,18 @@ The probe finds where the engine keeps a line's profit and a station's
 maintenance, the two numbers station usage fees need (docs/SHARED_INFRA.md,
 "Station usage fees"). It only reads; nothing is shipped to other players.
 
-Before: eval_debug=1 in tpf2_slice.cfg (docs/CONFIGURATION.md), a game loaded
-with at least one line that stops at a station building (not only roadside stops).
+Before: eval_debug=1 in tpf2_slice.cfg (no # in front), and a save loaded with
+the multiplayer mod active (mods are per save) and at least one line that stops
+at a station building (not only roadside stops). Run this AFTER the save has
+loaded: lines already in the inject file at load are skipped.
 
     python tools/station_fee_probe.py                 # instance a, the default data folder
     python tools/station_fee_probe.py --letter b      # the second game on this PC
     python tools/station_fee_probe.py --print         # only print the EVAL line
 
 Then send back %LOCALAPPDATA%\\tpf2mp\\data\\station_fee_probe.txt and the
-"EVAL ->" line of lockstep_<letter>.log.
+"EVAL ->" line of the game's stdout.txt
+(<Steam>\\userdata\\<steamid>\\1066780\\local\\crash_dump\\stdout.txt).
 """
 import argparse
 import os

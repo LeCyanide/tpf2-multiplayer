@@ -99,9 +99,8 @@ Vanilla has no leasing and none was invented. What the engine does:
 ## Station usage fees (prototype)
 
 Branch `claude/station-usage-fee`, 2026-11-30. **The setting, the sums, the booking,
-the save and the menu are built and tested offline. The two numbers the fees are
-computed from are not wired yet, so in a live game every fee is still 0** (the
-leader logs `FEE: ... unknown -- charges nothing this month`).
+the save and the menu are built and tested offline, and the two numbers the fees
+are computed from are read from the engine. Not yet tested with two players (M9).**
 
 **Gameplay.** Each company picks one fee model for all its stations, in the
 COMPANIES tab's SETTINGS, next to Allow / Deny:
@@ -129,8 +128,22 @@ company charges it nothing. A company never pays itself.
   Every instance books exactly those amounts at the stamp as balance-only journal
   entries (type 6), between its own player entities for the two companies. What the
   engine reports for profit or maintenance on other machines never matters, so a
-  number that differs between machines cannot split the worlds. `co.feeLast` (in the
-  save) makes each month settle once, also across a leader change.
+  number that differs between machines cannot split the worlds. The leader decides
+  what to settle from `co.feeLast` (in the save), not from watching the date turn, so
+  a month that ended across a reload, a join or a leader change is still settled,
+  once. A month that ends while every company is free ships an empty settlement, so
+  a fee set later is never charged for it. Of a backlog only the latest month is
+  settled (the journals show one window); the older ones are logged.
+- A payer pays at most its cash (`CM.feeCapToCash`, on the leader; balances are the
+  same everywhere): over that, its transfers shrink in proportion.
+- At the stamp a leg that cannot be booked here (no player entity yet, or the
+  booking failed) is queued in `CM.feeRetry` and retried every tick, so this
+  machine's wallets catch up instead of drifting. `CMFEEPAY` outside companies mode
+  is ignored. The leader is not checked at the stamp: each machine hears of a new
+  leader at its own moment, so that check would split the worlds; `feeTick` is
+  where only the leader settles.
+- `sharedstations=0` in the leader's `tpf2_menu_flags.txt` charges nothing (the
+  empty settlement still ships).
 - The menu shows the setting and "Last month: received X, paid Y" for your company,
   with up to five lines of breakdown ("paid Ada's company 400 (line Coal 1)"), and
   what the selected other company charges for its stations (dash lines `cofee=`,
@@ -144,39 +157,36 @@ company charges it nothing. A company never pays itself.
   (`CM.feeLineNotice`, called from `lines.lua`), once per line until the charging
   owners on it change.
 
-**Tests.** `tools/station_fee_test.py` (57 checks): the setting and its limits on
+**Tests.** `tools/station_fee_test.py` (74 checks): the setting and its limits on
 every machine, the save, the sums (profit split, pickup stops, losses, closed
 stations, two owners on one line, maintenance split, rounding), the booking on both
 machines, the month dedupe, the leader-only tick, and reading lines and station
 groups from the engine into the sums, the breakdown (order, odd names, the 24-item
-cap) and the line notice (shown once, again on a fee change, never for free or own
-stations).
+cap), the line notice (shown once, again on a fee change, never for free or own
+stations), the engine readings on the shapes the probe showed, and the review fixes
+(a month settled across a leader change, a backlog, a leg booked on retry, the cash
+cap, the breakdown through the save, coop mode, `sharedstations=0`).
 
 ### What is missing, in order
 
-1. **Find the two numbers in a live game** (needs the game; ~10 minutes). With
-   `eval_debug=1` in `tpf2_slice.cfg`, load a save with a line that stops at a
-   station building, then run `python tools/station_fee_probe.py` (add
-   `--letter b` for a second game on the same PC). Send back
-   `%LOCALAPPDATA%\tpf2mp\data\station_fee_probe.txt` and the `EVAL ->` line of
-   `lockstep_<letter>.log`. The probe only reads; it dumps the money-related
-   component types, `game.interface` and `api.engine.system` members, the company
-   journal, one line, one of its vehicles, its first station group, station and
-   construction.
-2. **Wire them** in `CM.feeLineProfit(lineId)` and `CM.feeStationMaint(stationGroup)`
-   (`station_fees.lua`; both return nil today). Both must give the value **over the
-   month that just ended**. If the engine only keeps running totals, keep the
-   previous month's total per line / station on the leader and subtract. If
-   per-line profit does not exist, sum the line's vehicles; if that does not exist
-   either, the profit model has to be dropped or estimated, and only the
-   maintenance model ships.
-3. **Two-instance test** (TESTING.md M9): companies mode, A sets each model in turn,
+1. **The two numbers** are wired (probe run 2026-11-30, `tools/station_fee_probe.py`).
+   Every company, line and vehicle has an `ACCOUNT` component whose `journal` lists
+   `{amount, time, category.type}` in game milliseconds; type 4 (maintenance) and 1
+   (interest) are booked at every month turn, a vehicle's income is type 5.
+   `CM.feeMonthWindow` takes the last two turn times from the companies' journals;
+   `CM.feeLineProfit` sums the line's vehicles' entries between them;
+   `CM.feeStationMaint` sums `MAINTENANCE_COST.maintenanceCost` (per month) of the
+   group's station constructions, roadside stops cost 0. Known limits: a vehicle
+   counts for the line it serves at settlement, with its whole month; a station
+   rebuilt during the month charges its new rate. The leader logs
+   `FEE: month N read from game time A to B` so M9 can check the window.
+2. **Two-instance test** (TESTING.md M9): companies mode, A sets each model in turn,
    B runs a line through A's station, let a month turn at 4x. Check in both
    `mp_company_<letter>.log` the leader's `FEE: month N settled ...` and on both
    `FEE: month N co2 -> co1 <amount>`; both maps' balances must still agree (no
    `$$ COMPANY WALLETS` gap in `lockstep_<letter>.log`). Then save, reload, and check
    the setting survived and the month is not charged twice.
-4. **Polish still open:**
+3. **Polish still open:**
    - **The fee in the game's own station window.** That window is engine UI; adding a
      line to it needs either a GUI-state hook on the entity window or the slice's
      native window patch (like the foreign-window styling). Neither can be checked

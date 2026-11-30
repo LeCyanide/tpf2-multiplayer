@@ -27,12 +27,10 @@
 --                               co.feeLast makes a month settle once, even across
 --                               a leader change.
 --
--- NOT WIRED YET: where the engine keeps a line's monthly profit and a station's
--- monthly maintenance has not been measured (tools/probe/station_fee_probe.lua is
--- the probe to run in a live game). CM.feeLineProfit / CM.feeStationMaint return
--- nil until then, and a model without its number charges nothing that month
--- (logged). Everything else -- the setting, the maths, the booking, the save,
--- the menu -- is built and tested offline (tools/station_fee_test.py).
+-- The engine numbers (a line's monthly profit, a station's monthly maintenance)
+-- come from the ACCOUNT journals and MAINTENANCE_COST, found with
+-- tools/probe/station_fee_probe.lua. Tested offline (tools/station_fee_test.py);
+-- the two-player test is docs/TESTING.md M9.
 return function(CM, K)
 
 CM.FEE_MODELS = {
@@ -202,14 +200,86 @@ function CM.feeDecode(s)
 end
 
 -- ---------- engine readings (leader only; never shipped as state) ----------
--- PENDING the live probe (tools/probe/station_fee_probe.lua). Each returns a
--- number, or nil while the source is unknown; a model without its number
--- charges nothing and says so in the log. Tests replace these two.
-function CM.feeLineProfit(lineId)      -- the line's profit over the month that just ended
-	return nil
+-- Found by the live probe (tools/probe/station_fee_probe.lua, 2026-11-30): every
+-- company, line and vehicle has an ACCOUNT whose journal is a list of
+-- { amount, time (game ms, ascending), category.type }. Type 4 is maintenance and
+-- type 1 loan interest, both booked at every month turn; a vehicle's income is
+-- type 5. A construction's MAINTENANCE_COST.maintenanceCost is its cost per month.
+-- Each reader returns a number, or nil when the engine could not be read; a model
+-- without its number charges nothing and says so in the log.
+CM.FEE_TURN_TYPES = { [1] = true, [4] = true }
+local function feeValid(id) return type(id) == "number" and id >= 0 end
+-- the month that just ended as game times { prev, last }: (prev, last] lies between
+-- the last two month turns, read from the companies' own journals
+function CM.feeMonthWindow()
+	local pids = {}
+	pcall(function() pids[#pids + 1] = api.engine.util.getPlayer() end)
+	for _, pid in pairs(CM.cmCompanyPid or {}) do pids[#pids + 1] = pid end
+	local times, list = {}, {}
+	for _, pid in ipairs(pids) do
+		if feeValid(pid) then
+			pcall(function()
+				local acc = api.engine.getComponent(pid, api.type.ComponentType.ACCOUNT)
+				local j = acc and acc.journal
+				local found = 0
+				for i = (j and #j or 0), 1, -1 do
+					local e = j[i]
+					local t = tonumber(e.time)
+					if t and CM.FEE_TURN_TYPES[e.category and e.category.type] and not times[t] then
+						times[t] = true
+						list[#list + 1] = t
+						found = found + 1
+						if found >= 2 then break end
+					end
+				end
+			end)
+		end
+	end
+	if #list == 0 then return nil end
+	table.sort(list, function(a, b) return a > b end)
+	return { prev = list[2] or -1, last = list[1] }
 end
+-- shortcut: a vehicle counts for the line it serves now, with its whole month; one
+-- sold or moved during the month takes its month with it. Upgrade if M9 shows it
+-- matters: the line's own ACCOUNT (empty on the probe's lines without vehicles).
+function CM.feeLineProfit(lineId)      -- the line's profit over the month that just ended
+	local win = CM.feeWin or CM.feeMonthWindow()
+	if not win or not feeValid(lineId) then return nil end
+	local sum = 0
+	local ok = pcall(function()
+		local vs = api.engine.system.transportVehicleSystem.getLineVehicles(lineId)
+		for i = 1, #vs do
+			local v = vs[i]
+			if feeValid(v) then
+				local j = api.engine.getComponent(v, api.type.ComponentType.ACCOUNT).journal
+				for k = #j, 1, -1 do
+					local e = j[k]
+					if e.time <= win.prev then break end
+					if e.time <= win.last then sum = sum + e.amount end
+				end
+			end
+		end
+	end)
+	return ok and sum or nil
+end
+-- shortcut: the monthly rate at settlement, not the month's bookings; a station
+-- rebuilt during the month charges its new rate for all of it
 function CM.feeStationMaint(stationGroup)  -- the station's maintenance over the month that just ended
-	return nil
+	if not feeValid(stationGroup) then return nil end
+	local total, seen = 0, {}
+	local ok = pcall(function()
+		local gc = api.engine.getComponent(stationGroup, api.type.ComponentType.STATION_GROUP)
+		for i = 1, #gc.stations do
+			local st = gc.stations[i]
+			local con = feeValid(st) and api.engine.system.streetConnectorSystem.getConstructionEntityForStation(st) or -1
+			if feeValid(con) and not seen[con] then
+				seen[con] = true
+				local mc = api.engine.getComponent(con, api.type.ComponentType.MAINTENANCE_COST)
+				total = total + (mc and tonumber(mc.maintenanceCost) or 0)
+			end
+		end
+	end)
+	return ok and total or nil
 end
 -- the company owning a station group (or its first station), as companies.lua's line gate reads it
 function CM.feeGroupOwner(sg)
@@ -234,6 +304,7 @@ end
 -- this world's lines and the stations they use, in the shape CM.feeSettle takes
 function CM.feeCollect()
 	local lines, byGroup, groups = {}, {}, {}
+	CM.feeWin = CM.feeMonthWindow()   -- one window for every line of this settlement
 	local ids = {}
 	pcall(function() ids = api.engine.system.lineSystem.getLines() or {} end)
 	local sorted = {}
@@ -268,6 +339,7 @@ function CM.feeCollect()
 		st.name = CM.feeNameOf(sg)
 		stations[#stations + 1] = st
 	end
+	CM.feeWin = nil
 	return lines, stations
 end
 
@@ -288,73 +360,183 @@ function CM.feeAnyCharges()
 	for _, cid in ipairs(CM.cmIds()) do if CM.feeOf(cid) ~= "free" then return true end end
 	return false
 end
--- leader only, about once a second: when the month turns, settle the one that ended
+-- the leader's own sharedstations kill switch (tpf2_menu_flags.txt next to the
+-- dlls, then the data dir): off means foreign stops are not meant to exist, so
+-- nothing is charged for the ones left over. Read every ~5 minutes of ticks.
+function CM.feeSharedOff()
+	if CM.feeFlagAt and (CM.ticks or 0) - CM.feeFlagAt < 300 then return CM.feeFlagOff == true end
+	CM.feeFlagAt = CM.ticks or 0
+	CM.feeFlagOff = false
+	pcall(function()
+		local f = io.open("tpf2_menu_flags.txt", "r") or io.open(K.BASE .. "tpf2_menu_flags.txt", "r")
+		if not f then return end
+		for line in f:lines() do
+			if tostring(line):match("^%s*sharedstations%s*=%s*0") then CM.feeFlagOff = true end
+		end
+		f:close()
+	end)
+	return CM.feeFlagOff
+end
+-- A payer pays at most the cash it has (balances are the same on every machine,
+-- so the leader's cap is everyone's): over that, its transfers shrink in
+-- proportion, rounded down, so no transfer can make money the engine refuses to
+-- take. balanceOf(cid) -> number or nil (nil: unknown, left as it is).
+-- Returns the capped transfers and a list of what was cut, for the log.
+function CM.feeCapToCash(t, balanceOf)
+	local owed, cut = {}, {}
+	for _, x in ipairs(t) do owed[x[1]] = (owed[x[1]] or 0) + x[3] end
+	local scale = {}
+	for payer, total in pairs(owed) do
+		local cash = balanceOf(payer)
+		if cash ~= nil and total > cash then
+			scale[payer] = math.max(0, cash) / total
+			cut[#cut + 1] = string.format("co%d owes %d but has %d", payer, total, math.max(0, math.floor(cash)))
+		end
+	end
+	table.sort(cut)
+	local out = {}
+	for _, x in ipairs(t) do
+		local amt = scale[x[1]] and math.floor(x[3] * scale[x[1]]) or x[3]
+		if amt > 0 then out[#out + 1] = { x[1], x[2], amt } end
+	end
+	return out, cut
+end
+-- leader only, about once a second: settle the month that ended, unless the save
+-- says it is settled (co.feeLast). Read from the saved marker, not from watching
+-- the date turn, so a month that ended across a reload, a join or a leader change
+-- is still settled once. Only the latest ended month can be read (the journals
+-- give one window); older ones still open are logged and skipped.
 function CM.feeTick()
 	CM.cmEnsure()
+	if CM.feeRetry and #CM.feeRetry > 0 then CM.feeRetryTick() end
 	if CM.cmMode ~= "companies" or not CM.cmBooted or not CM.isLeader or not CM.isLeader() then return end
 	local now = CM.feeMonthNow()
 	if not now then return end
-	if CM.feeSeenMonth == nil then CM.feeSeenMonth = now; return end   -- first look: no boundary yet
-	if now ~= CM.feeSeenMonth then CM.feeSeenMonth = now; CM.feeDue = now - 1 end
-	local due = CM.feeDue
-	if not due then return end
-	if (CM.co.feeLast or -1) >= due then CM.feeDue = nil; return end   -- settled (by us, or an earlier leader)
+	local due = now - 1
+	local last = CM.co.feeLast
+	-- a session that never settled starts counting at the first turn this game sees
+	if last == nil then
+		CM.feeBase = CM.feeBase or due
+		if due <= CM.feeBase then return end
+	elseif last >= due then return end
 	-- shipped and not landed yet: wait, then ask again (the stamp dedupes a double)
 	if CM.feePending == due and (CM.ticks or 0) - (CM.feePendingAt or 0) < CM.FEE_PENDING_TICKS then return end
-	if not CM.feeAnyCharges() then CM.feeDue = nil; return end
 	local ended = due
-	local lines, stations = CM.feeCollect()
-	local t, skipped, items = CM.feeSettle(lines, stations, CM.feeOf, CM.cmStationOpen)
-	for _, s in ipairs(skipped) do CM.cmLog("FEE: " .. s .. " -- charges nothing this month (source not wired: docs/SHARED_INFRA.md)") end
-	CM.cmLog(string.format("FEE: month %d settled from %d line(s), %d station(s): %s", ended, #lines, #stations,
-		#t > 0 and CM.feeEncode(t) or "nothing to pay"))
+	if last and last < due - 1 then
+		CM.cmLog(string.format("FEE: months %d..%d were never settled -- skipped, only month %d can still be read", last + 1, due - 1, due))
+	end
+	local t, items = {}, {}
+	if not CM.feeAnyCharges() then
+		CM.cmLog(string.format("FEE: month %d -- every company is free", ended))
+	elseif CM.feeSharedOff() then
+		CM.cmLog(string.format("FEE: month %d -- sharedstations=0 here, nothing charged", ended))
+	else
+		local lines, stations = CM.feeCollect()
+		local win = CM.feeMonthWindow()
+		if win then CM.cmLog(string.format("FEE: month %d read from game time %s to %s", ended, tostring(win.prev), tostring(win.last))) end
+		local skipped
+		t, skipped, items = CM.feeSettle(lines, stations, CM.feeOf, CM.cmStationOpen)
+		for _, sk in ipairs(skipped) do CM.cmLog("FEE: " .. sk .. " -- charges nothing this month") end
+		local cut
+		t, cut = CM.feeCapToCash(t, function(cid) return CM.cmBalance(CM.cmCompanyPid[cid]) end)
+		for _, c in ipairs(cut) do CM.cmLog("FEE: " .. c .. " -- paid in proportion") end
+		CM.cmLog(string.format("FEE: month %d settled from %d line(s), %d station(s): %s", ended, #lines, #stations,
+			#t > 0 and CM.feeEncode(t) or "nothing to pay"))
+	end
 	CM.feePending, CM.feePendingAt = ended, CM.ticks or 0
-	-- an empty settlement still ships: it marks the month done on every machine
+	-- an empty settlement still ships: it marks the month done on every machine, so a
+	-- fee set later is never charged for a month that ended free
 	CM.scheduleLocal("CMFEEPAY", { month = ended, det = CM.feeEncodeItems(items), params = #t > 0 and CM.feeEncode(t) or "-" })
 end
 
 -- ---------- at the stamp, on every machine ----------
+-- One leg of a transfer (a company's side) that could not be booked here: no
+-- player entity for the company yet (a join still mapping) or the booking failed.
+-- Local to this machine, retried every tick until it books; dropped only when the
+-- company is gone. The other machines booked it already, so this is the heal.
+CM.feeRetry = {}
+local function feeLeg(cid, amount, month)
+	local pid = CM.cmCompanyPid[cid]
+	if pid and CM.cmBookJournal(pid, amount, K.JOURNAL_TRANSFER or 6) then return true end
+	CM.feeRetry[#CM.feeRetry + 1] = { cid = cid, amount = amount, month = month }
+	CM.cmLog(string.format("FEE: month %d co%d %d NOT booked yet (%s) -- retrying", month, cid, amount,
+		pid and "booking failed" or "no player entity here"))
+	return false
+end
+function CM.feeRetryTick()
+	local keep = {}
+	for _, leg in ipairs(CM.feeRetry) do
+		if not CM.co.list[leg.cid] then
+			CM.cmLog(string.format("FEE: month %d co%d %d dropped: the company is gone", leg.month, leg.cid, leg.amount))
+		else
+			local pid = CM.cmCompanyPid[leg.cid]
+			if pid and CM.cmBookJournal(pid, leg.amount, K.JOURNAL_TRANSFER or 6) then
+				CM.cmLog(string.format("FEE: month %d co%d %d booked on retry", leg.month, leg.cid, leg.amount))
+			else
+				keep[#keep + 1] = leg
+			end
+		end
+	end
+	CM.feeRetry = keep
+end
+-- the breakdown's own-company sums as text, for the save: "1:400:0,2:0:400"
+function CM.feeEncodeBy(by)
+	local ids = {}
+	for cid in pairs(by or {}) do ids[#ids + 1] = cid end
+	table.sort(ids)
+	local parts = {}
+	for _, cid in ipairs(ids) do parts[#parts + 1] = string.format("%d:%d:%d", cid, by[cid].i, by[cid].o) end
+	return table.concat(parts, ",")
+end
+function CM.feeDecodeBy(s)
+	local by = {}
+	for cid, i, o in tostring(s or ""):gmatch("(%d+):(%d+):(%d+)") do by[tonumber(cid)] = { i = tonumber(i), o = tonumber(o) } end
+	return by
+end
 function CM.feeExecPay(c)
 	local co = CM.co
 	local month = tonumber(c.month)
 	if not month then return CM.cmLog("FEE: CMFEEPAY without a month -- ignored") end
+	-- the mode is in the registry, the same on every machine; who leads is not (each
+	-- machine hears of a new leader at its own moment), so the leader is checked
+	-- where the settlement is made (feeTick), never here
+	if co.mode ~= "companies" then
+		return CM.cmLog(string.format("FEE: month %d CMFEEPAY outside companies mode -- ignored (from %s)", month, tostring(c.origin)))
+	end
 	if (co.feeLast or -1) >= month then
 		return CM.cmLog(string.format("FEE: month %d already settled (last %s) -- ignored (from %s)", month, tostring(co.feeLast), tostring(c.origin)))
 	end
-	co.feeLast = month
 	if CM.feePending and CM.feePending <= month then CM.feePending = nil end
 	local t = CM.feeDecode(c.params)
 	local book = {}
-	local booked, lost = 0, 0
+	local booked, skipped, later = 0, 0, 0
 	for _, x in ipairs(t) do
 		local payer, payee, amt = x[1], x[2], x[3]
 		if co.list[payer] and co.list[payee] and payer ~= payee and amt > 0 then
-			local pp, pr = CM.cmCompanyPid[payer], CM.cmCompanyPid[payee]
-			if pp and pr then
-				CM.cmBookJournal(pp, -amt, K.JOURNAL_TRANSFER or 6)
-				CM.cmBookJournal(pr, amt, K.JOURNAL_TRANSFER or 6)
-				booked = booked + 1
-				book[payer] = book[payer] or { i = 0, o = 0 }; book[payer].o = book[payer].o + amt
-				book[payee] = book[payee] or { i = 0, o = 0 }; book[payee].i = book[payee].i + amt
-				CM.cmLog(string.format("FEE: month %d co%d -> co%d %d (pid %s -> %s)", month, payer, payee, amt, tostring(pp), tostring(pr)))
-			else
-				lost = lost + 1
-				CM.cmLog(string.format("FEE: month %d co%d -> co%d %d NOT booked: no player entity here (%s, %s)", month, payer, payee, amt, tostring(pp), tostring(pr)))
-			end
+			local okOut = feeLeg(payer, -amt, month)
+			local okIn = feeLeg(payee, amt, month)
+			if okOut and okIn then booked = booked + 1 else later = later + 1 end
+			book[payer] = book[payer] or { i = 0, o = 0 }; book[payer].o = book[payer].o + amt
+			book[payee] = book[payee] or { i = 0, o = 0 }; book[payee].i = book[payee].i + amt
+			CM.cmLog(string.format("FEE: month %d co%d -> co%d %d", month, payer, payee, amt))
 		else
-			lost = lost + 1
+			skipped = skipped + 1
 		end
 	end
-	-- the breakdown, as the leader saw it: kept for the menu (display only, not saved)
-	local items = CM.feeDecodeItems(c.det)
-	co.feeBook = { month = month, by = book, items = items }
+	-- settled only once every leg is booked or queued: a month is never marked done
+	-- with its money lost
+	co.feeLast = month
+	-- the breakdown, as the leader saw it: for the menu, and kept in the save
+	co.feeBook = { month = month, by = book, items = CM.feeDecodeItems(c.det), det = c.det }
 	local mine = CM.cmMyCompany and book[CM.cmMyCompany]
 	if mine then
 		local top = CM.feeMyItems(3)
 		CM.cmNote(string.format("station fees: %s received %d, paid %d%s", CM.cmNameOf(CM.cmMyCompany), mine.i, mine.o,
 			#top > 0 and (" -- " .. table.concat(top, "; ")) or ""))
 	end
-	CM.cmLog(string.format("FEE: month %d booked %d transfer(s)%s", month, booked, lost > 0 and string.format(", %d skipped", lost) or ""))
+	CM.cmLog(string.format("FEE: month %d booked %d transfer(s)%s%s", month, booked,
+		later > 0 and string.format(", %d waiting to book here", later) or "",
+		skipped > 0 and string.format(", %d skipped", skipped) or ""))
 end
 -- CMFEE, from execCompanyCmd's members-only branch
 function CM.feeExecSet(c, cid, it, who)

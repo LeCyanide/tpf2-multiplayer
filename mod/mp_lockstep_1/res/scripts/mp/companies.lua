@@ -956,6 +956,8 @@ function CM.cmSaveState()
 	if co.start then st.start = { l = co.start.l } end
 	st.reserved1 = CM.cmReserved1
 	st.feeLast = co.feeLast
+	-- last month's breakdown for the menu, as text (number-keyed tables do not survive the save)
+	if co.feeBook then st.feeBook = { month = co.feeBook.month, by = CM.feeEncodeBy(co.feeBook.by), det = co.feeBook.det } end
 	return st
 end
 function CM.cmLoadState(st)
@@ -1033,6 +1035,10 @@ function CM.cmApplySaved(sv)
 		end
 	end
 	co.feeLast = tonumber(sv.feeLast)
+	if type(sv.feeBook) == "table" and tonumber(sv.feeBook.month) and CM.feeDecodeBy then
+		co.feeBook = { month = tonumber(sv.feeBook.month), by = CM.feeDecodeBy(sv.feeBook.by),
+			items = CM.feeDecodeItems(sv.feeBook.det), det = type(sv.feeBook.det) == "string" and sv.feeBook.det or nil }
+	end
 	for k, cid in pairs(sv.members or {}) do if co.list[tonumber(cid)] then co.members[k] = tonumber(cid) end end
 	for k, n in pairs(sv.names or {}) do if type(n) == "string" then co.names[k] = n end end
 	for k, n in pairs(sv.founded or {}) do co.founded[k] = tonumber(n) or 0 end

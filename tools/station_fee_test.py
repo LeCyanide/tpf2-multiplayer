@@ -12,8 +12,9 @@
   - CM.feeCollect: lines and station groups read from the engine into the shape
     feeSettle takes
 
-The engine readings for profit and maintenance are NOT tested here: they are not
-wired yet (docs/SHARED_INFRA.md, "Station usage fees").
+  - the engine readings: the month window from the company journal, a line's
+    profit from its vehicles' journals, a station's maintenance from its
+    constructions, on the shapes the live probe showed (2026-11-30)
 
     python tools/station_fee_test.py
 """
@@ -198,7 +199,11 @@ A.cm().feeTick(); B.cm().feeTick()
 check("first look only remembers the month", len(A.T.sent) == 0 and len(B.T.sent) == 0)
 A.cm().feeTestMonth = 24301; B.cm().feeTestMonth = 24301
 A.cm().feeTick(); B.cm().feeTick()
-check("while every company is free nothing ships", len(A.T.sent) == 0)
+free_sent = [dict(c) for c in A.T.sent.values()]
+check("while every company is free only an empty settlement ships, marking the month",
+      len(free_sent) == 1 and free_sent[0]["month"] == 24300 and free_sent[0]["params"] == "-" and len(B.T.sent) == 0, str(free_sent))
+s.pump()
+check("... so a fee set later is never charged for it", A.cm().co.feeLast == 24300 and B.cm().co.feeLast == 24300, str(A.cm().co.feeLast))
 s.request(A, "CMFEE profit 10")
 s.pump()
 A.cm().feeTestMonth = 24302; B.cm().feeTestMonth = 24302
@@ -309,6 +314,124 @@ check("feeCollect reads lines in id order, with each stop's owning company",
       got.startswith("L600 co2 p=7000 [1,2,1] | L601 co1 p=nil [1]"), got)
 check("... and each station's users counted by line stops (A 1, B 2)", "S500 co1 m=1000 {1x1,2x2}" in got, got)
 check("... B owes A 25% x 1000 x 2/3 = 167", got.endswith("2>1=167"), got)
+
+# ---------------- the engine readings (shapes from the live probe, 2026-11-30) ----------------
+A, B, s = session()
+pid1 = A.cm().cmCompanyPid[1]
+got = A.L.execute('''local CM, pid1 = ...
+  local CT = api.type.ComponentType
+  CT.ACCOUNT, CT.MAINTENANCE_COST = "ACC", "MC"
+  local function j(rows) local t = {}; for i, r in ipairs(rows) do t[i] = { amount = r[1], time = r[2], category = { type = r[3] } } end; return t end
+  local ACC = {
+    -- the company: the month turns at 60875 and 121750 (maintenance 4, interest 1), a buy (3) in between
+    [pid1] = { journal = j({ { -1366, 0, 4 }, { -4166, 60875, 1 }, { -1366, 60875, 4 }, { -826496, 90000, 3 }, { -4166, 121750, 1 }, { -1366, 121750, 4 } }) },
+    -- line 600's vehicles: monthly maintenance (4) and income (5), one income after the last turn
+    [700] = { journal = j({ { -16000, 60875, 4 }, { 172829, 70000, 5 }, { -16000, 121750, 4 }, { 5000, 130000, 5 } }) },
+    [701] = { journal = j({ { 999, 1000, 5 }, { -520, 121750, 4 } }) },
+  }
+  local real = api.engine.getComponent
+  api.engine.getComponent = function(eid, t)
+    if t == "ACC" then return ACC[eid] end
+    if t == "SG" and eid == 500 then return { stations = { 510, 511, 512 } } end
+    if t == "SG" and eid == 501 then return { stations = { 513 } } end
+    if t == "MC" then return ({ [800] = { maintenanceCost = 1366 }, [801] = { maintenanceCost = 150 } })[eid] end
+    return real(eid, t)
+  end
+  api.engine.system.transportVehicleSystem.getLineVehicles = function(lid) return ({ [600] = { 700, 701 }, [601] = {} })[lid] end
+  api.engine.system.streetConnectorSystem = { getConstructionEntityForStation = function(st) return ({ [510] = 800, [511] = 800, [512] = 801 })[st] or -1 end }
+  local w = CM.feeMonthWindow()
+  return table.concat({ tostring(w and w.prev), tostring(w and w.last), tostring(CM.feeLineProfit(600)), tostring(CM.feeLineProfit(601)),
+    tostring(CM.feeLineProfit(602)), tostring(CM.feeStationMaint(500)), tostring(CM.feeStationMaint(501)), tostring(CM.feeStationMaint(-1)) }, " ")''',
+                   A.cm(), pid1)
+r = got.split()
+check("the month that ended lies between the last two turns in the company journal", r[0:2] == ["60875", "121750"], got)
+check("a line's profit sums its vehicles' entries in that month only (172829 - 16000 - 520)", r[2] == "156309", got)
+check("a line without vehicles makes 0", r[3] == "0", got)
+check("an unreadable line is nil, never a guess", r[4] == "nil", got)
+check("a station's maintenance sums its constructions once each (1366 + 150)", r[5] == "1516", got)
+check("a group of roadside stops costs 0", r[6] == "0", got)
+check("an invalid id is nil", r[7] == "nil", got)
+
+
+# ---------------- Grok's review (2026-11-30) ----------------
+# 1. a month that ended across a reload, a join or a leader change is still settled
+A, B, s = session()
+s.request(A, "CMFEE profit 10")
+s.pump()
+A.T.sent[len(A.T.sent) + 1] = to_lua(A.L, {"op": "CMFEEPAY", "month": 24300, "params": "-"})
+s.pump()
+for m, lead in ((A, False), (B, True)):
+    m.L.execute('''local CM, lead = ...
+      CM.isLeader = function() return lead end
+      CM.feeMonthNow = function() return 24302 end
+      CM.feeCollect = function() return { { cid = 2, lid = 50, profit = 8000, stops = { 1, 2 }, name = "Coal 1" } }, {} end''', m.cm(), lead)
+B.cm().feeTick(); A.cm().feeTick()
+sent = [dict(c) for c in B.T.sent.values()]
+check("a new leader's FIRST look settles the month the saved marker says is open",
+      len(sent) == 1 and sent[0]["month"] == 24301 and sent[0]["params"] == "2>1=400" and len(A.T.sent) == 0, str(sent))
+s.pump()
+check("... once, on both machines", A.cm().co.feeLast == 24301 and B.cm().co.feeLast == 24301)
+B.L.execute("local CM = ...; CM.feeMonthNow = function() return 24305 end", B.cm())
+B.cm().feeTick()
+sent = [dict(c) for c in B.T.sent.values()]
+check("a backlog settles only the latest ended month (the one the journals can still show)",
+      len(sent) == 1 and sent[0]["month"] == 24304, str(sent))
+s.pump()
+
+# 2. a leg without a player entity is booked later, not lost
+A, B, s = session()
+pid2 = B.cm().cmCompanyPid[2]
+B.L.execute("local CM = ...; CM.cmCompanyPid[2] = nil", B.cm())
+b1, b2 = wallet(B, 1), wallet(B, 2)
+a2 = wallet(A, 2)
+A.T.sent[len(A.T.sent) + 1] = to_lua(A.L, {"op": "CMFEEPAY", "month": 24300, "params": "2>1=700"})
+s.pump()
+check("a payer without a player entity here is queued, the payee still paid, the month still marked",
+      wallet(B, 1) - b1 == 700 and len(B.cm().feeRetry) == 1 and B.cm().co.feeLast == 24300,
+      str((wallet(B, 1) - b1, len(B.cm().feeRetry))))
+B.L.execute("local CM, pid = ...; CM.cmCompanyPid[2] = pid", B.cm(), pid2)
+B.cm().feeRetryTick()
+check("... and booked once its entity is known: both machines agree",
+      wallet(B, 2) - b2 == -700 and wallet(A, 2) - a2 == -700 and len(B.cm().feeRetry) == 0,
+      str((wallet(B, 2) - b2, wallet(A, 2) - a2)))
+
+# 3. nobody pays more than its cash
+capped = A.L.execute('''local CM = ...
+  local t, cut = CM.feeCapToCash({ { 2, 1, 600 }, { 2, 3, 400 }, { 3, 1, 50 } }, function(cid) return ({ [2] = 500, [3] = 1000 })[cid] end)
+  local u = CM.feeCapToCash({ { 2, 1, 600 } }, function() return -20 end)
+  return CM.feeEncode(t) .. " | " .. table.concat(cut, ";") .. " | " .. CM.feeEncode(u)''', A.cm())
+check("a payer short of cash pays in proportion, rounded down; others are untouched; in debt pays nothing",
+      capped == "2>1=300;2>3=200;3>1=50 | co2 owes 1000 but has 500 | ", capped)
+
+# 4. last month's breakdown survives the save
+A, B, s = session()
+A.T.sent[len(A.T.sent) + 1] = to_lua(A.L, {"op": "CMFEEPAY", "month": 24300, "params": "2>1=400", "det": "2>1:L:Coal%201=400"})
+s.pump()
+rec = A.cm().cmSaveState()
+A.L.execute("local CM, rec = ...; CM.co.feeBook = nil; CM.cmApplySaved(rec)", A.cm(), rec)
+back = A.L.execute("local CM = ...; local b = CM.co.feeBook; return b and (b.month .. ' ' .. CM.feeEncodeBy(b.by) .. ' ' .. #b.items) or 'none'", A.cm())
+check("the breakdown and the month's sums come back from the save", back == "24300 1:400:0,2:0:400 1", back)
+
+# 5. CMFEEPAY outside companies mode is ignored; sharedstations=0 on the leader charges nothing
+A, B, s = session()
+A.L.execute("local CM = ...; CM.co.mode = 'coop'", A.cm())
+B.L.execute("local CM = ...; CM.co.mode = 'coop'", B.cm())
+w0 = wallet(A, 1)
+A.T.sent[len(A.T.sent) + 1] = to_lua(A.L, {"op": "CMFEEPAY", "month": 24300, "params": "2>1=400"})
+s.pump()
+check("CMFEEPAY outside companies mode moves nothing and marks nothing", wallet(A, 1) == w0 and A.cm().co.feeLast is None)
+A, B, s = session()
+s.request(A, "CMFEE profit 10")
+s.pump()
+A.L.execute('''local CM = ...
+  CM.isLeader = function() return true end
+  CM.feeMonthNow = function() return 24302 end
+  CM.co.feeLast = 24300
+  CM.feeSharedOff = function() return true end
+  CM.feeCollect = function() return { { cid = 2, lid = 50, profit = 8000, stops = { 1, 2 } } }, {} end''', A.cm())
+A.cm().feeTick()
+sent = [dict(c) for c in A.T.sent.values()]
+check("sharedstations=0 on the leader ships an empty settlement", len(sent) == 1 and sent[0]["params"] == "-", str(sent))
 
 if fails:
     print(f"\n{len(fails)} FAILED")
