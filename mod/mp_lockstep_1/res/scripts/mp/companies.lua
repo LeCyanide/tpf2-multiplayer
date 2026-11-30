@@ -44,8 +44,11 @@
 --   CMCOLOR  cid color paint       colour / vehicle paint (members only)
 --   CMPW     cid pw                set / clear the password (members only)
 --   CMOPEN   cid who on            who may stop at cid's stations (members only)
+--   CMFEE    cid model rate        what cid charges for its stations (members only; station_fees.lua)
+--   CMFEEPAY month params          the leader's settlement of one month's station fees (station_fees.lua)
 return function(CM, K, log)
 require("mp.shared_infra")(CM, K)
+require("mp.station_fees")(CM, K)
 
 CM.CM_CFG_FILE = K.BASE .. "mp_company_cfg.txt"
 CM.CM_MAX = 200                    -- company ids 1..200; also the palette size (style sheet !mpCo1..200)
@@ -942,7 +945,7 @@ function CM.cmSaveState()
 	for cid, c in pairs(co.list) do
 		st.list[tostring(cid)] = { name = c.name, color = c.color, paint = c.paint and 1 or 0, pw = c.pw, pwv = c.pwv,
 		                           founder = c.founder, fname = c.fname, ord = c.ord,
-		                           open = (c.open ~= nil) and CM.cmOpenCode(cid) or nil }
+		                           open = (c.open ~= nil) and CM.cmOpenCode(cid) or nil, fee = c.fee }
 	end
 	for k, cid in pairs(co.members) do st.members[k] = cid end
 	for k, n in pairs(co.names) do st.names[k] = n end
@@ -952,6 +955,7 @@ function CM.cmSaveState()
 	if co.legacy then st.legacy = co.legacy end
 	if co.start then st.start = { l = co.start.l } end
 	st.reserved1 = CM.cmReserved1
+	st.feeLast = co.feeLast
 	return st
 end
 function CM.cmLoadState(st)
@@ -1024,9 +1028,11 @@ function CM.cmApplySaved(sv)
 				pwv = tonumber(c.pwv) == 1 and 1 or 2,
 				founder = type(c.founder) == "string" and c.founder or nil,
 				fname = type(c.fname) == "string" and c.fname or nil, ord = tonumber(c.ord),
-				open = c.open ~= nil and CM.cmOpenFromCode(c.open) or nil }
+				open = c.open ~= nil and CM.cmOpenFromCode(c.open) or nil,
+				fee = (type(c.fee) == "string" and CM.feeParse(c.fee) ~= "free") and CM.feeCode(CM.feeParse(c.fee)) or nil }
 		end
 	end
+	co.feeLast = tonumber(sv.feeLast)
 	for k, cid in pairs(sv.members or {}) do if co.list[tonumber(cid)] then co.members[k] = tonumber(cid) end end
 	for k, n in pairs(sv.names or {}) do if type(n) == "string" then co.names[k] = n end end
 	for k, n in pairs(sv.founded or {}) do co.founded[k] = tonumber(n) or 0 end
@@ -1558,6 +1564,9 @@ function CM.execCompanyCmd(c)
 	local o = c.origin
 	local co = CM.co
 	if c.op == "CMJOIN" then return CM.cmExecJoin(c, o) end
+	-- the leader's monthly settlement: a session command, not a player's (a dedicated
+	-- server's game leads without ever joining)
+	if c.op == "CMFEEPAY" then return CM.feeExecPay(c) end
 	if c.op == "CMLEAVE" then
 		local who = tostring(c.who or "")
 		if co.origin[who] then
@@ -1645,6 +1654,8 @@ function CM.execCompanyCmd(c)
 			it.open = (not all) and set or nil
 		end
 		CM.cmNote(string.format("%s's stations are now open to %s", CM.cmNameOf(cid), CM.cmOpenText(cid)))
+	elseif c.op == "CMFEE" then
+		CM.feeExecSet(c, cid, it, who)
 	end
 	pcall(CM.cmWritePerms)
 end
@@ -1674,7 +1685,7 @@ end
 -- hashed here; the clear text never leaves this game.
 --   CMNEW color paint name pw...   CMSWITCH cid pw...   CMDEL cid into pw...
 --   CMPW cid pw...                 CMNAME cid name...   CMCOLOR cid color paint
---   CMOPEN who on
+--   CMOPEN who on                  CMFEE model rate
 function CM.cmRequest(words)
 	local o = words[1]
 	CM.cmEnsure()
@@ -1709,6 +1720,10 @@ function CM.cmRequest(words)
 		if CM.cmMyCompany and (whom == "*" or tonumber(whom)) then
 			CM.scheduleLocal("CMOPEN", { cid = CM.cmMyCompany, who = whom, on = on })
 		end
+	elseif o == "CMFEE" then
+		local model, rate = CM.feeClamp(words[2], words[3])
+		if not model then CM.cmNote("station fee: no model '" .. tostring(words[2]) .. "'"); return end
+		if CM.cmMyCompany then CM.scheduleLocal("CMFEE", { cid = CM.cmMyCompany, model = model, rate = rate }) end
 	else
 		return
 	end
@@ -1732,6 +1747,7 @@ function CM.cmDashLines()
 			CM.escName(CM.cmNameOf(cid)), CM.escName(table.concat(CM.cmMemberNames(cid), ", ")),
 			table.concat(CM.cmPlayersOf(cid), ","), CM.cmOpenCode(cid))
 	end
+	for _, l in ipairs(CM.feeDashLines()) do out[#out + 1] = l end
 	return out
 end
 

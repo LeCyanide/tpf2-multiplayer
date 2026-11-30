@@ -96,6 +96,85 @@ Vanilla has no leasing and none was invented. What the engine does:
   this path, so A subsidises B's use of the platform. That is the vanilla
   behaviour of a shared station and is left as it is.
 
+## Station usage fees (prototype)
+
+Branch `claude/station-usage-fee`, 2026-11-30. **The setting, the sums, the booking,
+the save and the menu are built and tested offline. The two numbers the fees are
+computed from are not wired yet, so in a live game every fee is still 0** (the
+leader logs `FEE: ... unknown -- charges nothing this month`).
+
+**Gameplay.** Each company picks one fee model for all its stations, in the
+COMPANIES tab's SETTINGS, next to Allow / Deny:
+
+| model | default | range (5% steps) | what a user company pays the owner, once per game month |
+|---|---|---|---|
+| free | - | - | nothing (every older save, and the default) |
+| profit share | 10% | 5-15% | rate x the using line's profit over the month x the owner's share of that line's stops. A line that lost money pays nothing. |
+| maintenance share | 25% | 20-30% | rate x the station's maintenance over the month x the user's share of all line stops at that station |
+
+Splitting by stops, not by where a fare is paid, is deliberate: a pickup station
+(a mine, a farm) earns nothing itself but is part of the route. The profit share
+can never exceed what the line earned; the maintenance share is bounded by what
+the station costs its owner. Allow / Deny is unchanged; a station closed to a
+company charges it nothing. A company never pays itself.
+
+**Sync** (`mod/.../scripts/mp/station_fees.lua`):
+
+- `CMFEE cid model rate` -- a company's setting. Members only, clamped to the model's
+  range and the 5% grid at the stamp, kept in the registry and the save (`fee` on each
+  company, `"profit:10"` / `"maint:25"`; free is absent).
+- `CMFEEPAY month params` -- once the game month turns, the **leader**
+  (`CM.isLeader`) reads its own world, works out the month's transfers
+  (`CM.feeSettle`, a pure function) and ships them as `payer>payee=amount;...`.
+  Every instance books exactly those amounts at the stamp as balance-only journal
+  entries (type 6), between its own player entities for the two companies. What the
+  engine reports for profit or maintenance on other machines never matters, so a
+  number that differs between machines cannot split the worlds. `co.feeLast` (in the
+  save) makes each month settle once, also across a leader change.
+- The menu shows the setting and "Last month: received X, paid Y" for your company
+  (dash lines `cofee=` and `cofeelast=`).
+
+**Tests.** `tools/station_fee_test.py` (45 checks): the setting and its limits on
+every machine, the save, the sums (profit split, pickup stops, losses, closed
+stations, two owners on one line, maintenance split, rounding), the booking on both
+machines, the month dedupe, the leader-only tick, and reading lines and station
+groups from the engine into the sums.
+
+### What is missing, in order
+
+1. **Find the two numbers in a live game** (needs the game; ~10 minutes). With
+   `eval_debug=1` in `tpf2_slice.cfg`, load a save with a line that stops at a
+   station building, then run `python tools/station_fee_probe.py` (add
+   `--letter b` for a second game on the same PC). Send back
+   `%LOCALAPPDATA%\tpf2mp\data\station_fee_probe.txt` and the `EVAL ->` line of
+   `lockstep_<letter>.log`. The probe only reads; it dumps the money-related
+   component types, `game.interface` and `api.engine.system` members, the company
+   journal, one line, one of its vehicles, its first station group, station and
+   construction.
+2. **Wire them** in `CM.feeLineProfit(lineId)` and `CM.feeStationMaint(stationGroup)`
+   (`station_fees.lua`; both return nil today). Both must give the value **over the
+   month that just ended**. If the engine only keeps running totals, keep the
+   previous month's total per line / station on the leader and subtract. If
+   per-line profit does not exist, sum the line's vehicles; if that does not exist
+   either, the profit model has to be dropped or estimated, and only the
+   maintenance model ships.
+3. **Two-instance test** (TESTING.md M9): companies mode, A sets each model in turn,
+   B runs a line through A's station, let a month turn at 4x. Check in both
+   `mp_company_<letter>.log` the leader's `FEE: month N settled ...` and on both
+   `FEE: month N co2 -> co1 <amount>`; both maps' balances must still agree (no
+   `$$ COMPANY WALLETS` gap in `lockstep_<letter>.log`). Then save, reload, and check
+   the setting survived and the month is not charged twice.
+4. **Polish once it works:** a line in the station window saying what its owner
+   charges; a per-line breakdown in the monthly note; a decision on whether the
+   leader should skip months while the game is paused at a month boundary (today
+   the next tick after the date changes settles it).
+
+Known limits of the prototype: the leader's world is the reference, so a leader
+whose world has drifted charges from drifted numbers (the desync detector already
+flags that world); a month in which the session had no leader running (everyone
+offline) is never charged; and nothing checks the fee in the line editor, so a
+player learns of it from the menu, not when adding the stop.
+
 ## Changes
 
 - Line ownership transfers change the line and its fleet, including parked

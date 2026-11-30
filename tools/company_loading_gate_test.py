@@ -18,6 +18,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MP = os.path.join(REPO, "mod", "mp_lockstep_1", "res", "scripts", "mp")
 COMPANIES = open(os.path.join(MP, "companies.lua"), encoding="utf-8").read()
 SHARED = open(os.path.join(MP, "shared_infra.lua"), encoding="utf-8").read()
+FEES = open(os.path.join(MP, "station_fees.lua"), encoding="utf-8").read()
 INJECT = open(os.path.join(MP, "inject.lua"), encoding="utf-8", errors="replace").read()
 GUI = open(os.path.join(MP, "companies_gui.lua"), encoding="utf-8", errors="replace").read()
 MENU = open(os.path.join(REPO, "native", "src", "menu_hook.cpp"), encoding="utf-8", errors="replace").read()
@@ -38,11 +39,13 @@ with tempfile.TemporaryDirectory() as td:
     L = lupa.LuaRuntime(unpack_returned_tuples=True)
     L.globals().SRC = COMPANIES
     L.globals().SHARED = SHARED
+    L.globals().FEES = FEES
     L.globals().BASE = base
     T = L.execute(r'''
 local function sink() return setmetatable({}, { __index = function() return sink() end, __call = function() return sink() end }) end
 api = sink(); game = sink()
 package.preload["mp.shared_infra"] = function() return assert(load(SHARED, "@shared_infra.lua"))() end
+package.preload["mp.station_fees"] = function() return assert(load(FEES, "@station_fees.lua"))() end
 local K = { INSTANCE = "a", BASE = BASE, IDENTITY_FILE = BASE .. "tpf2_instance.txt" }
 local CM = { ticks = 0, peerSeen = true, escName = function(s) return s end, unescName = function(s) return s end }
 assert(load(SRC, "@companies.lua"))()(CM, K, function() end)

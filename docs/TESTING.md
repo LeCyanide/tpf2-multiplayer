@@ -168,6 +168,9 @@ Not replicated, so not tested: vehicle stop/start, manual departure, maintenance
 - [ ] **M7** In the window's companies section: switch to another company, create a new one, set a
   password on yours; switching into a locked company asks for the password.
 - [ ] **M8** Two players with the same chip number share one company.
+- [ ] **M9** Station usage fees (prototype, after the probe is wired): A sets a fee in SETTINGS, B runs a
+  line through A's station; when the game month turns, both maps show the same transfer from B to A,
+  and both companies' balances still match. See [SHARED_INFRA.md](SHARED_INFRA.md#station-usage-fees-prototype).
 
 ## T: time and speed
 

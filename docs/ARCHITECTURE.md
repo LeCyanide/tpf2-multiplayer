@@ -191,7 +191,8 @@ the header of that file has the rules).
 - **In game.** The COMPANIES tab (`companies_gui.lua`, GUI state) reads the sim's `co=` dash lines
   and writes requests into the inject file; `CM.cmRequest` hashes passwords and schedules
   `CMNEW`, `CMSWITCH`, `CMDEL` (with the company that takes over), `CMNAME`, `CMCOLOR` (colour,
-  vehicle paint), `CMPW` and `CMOPEN`. A company's id is chosen at the stamp.
+  vehicle paint), `CMPW`, `CMOPEN` and `CMFEE` (station usage fee, [SHARED_INFRA.md](SHARED_INFRA.md#station-usage-fees-prototype)).
+  A company's id is chosen at the stamp.
 - **Colours.** A company's colour is one number: 1..200 a palette index (older saves), or
   `CM_RGB` (0x1000000) + 0xRRGGBB for a colour picked freely. The paint, the vehicle icons (the
   perms file's RRGGBB) and the minimap draw it exactly. Station icons and foreign windows are

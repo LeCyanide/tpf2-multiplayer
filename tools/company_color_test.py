@@ -28,9 +28,11 @@ def check(name, ok, detail=""):
 lua = LuaRuntime(unpack_returned_tuples=True)
 COMP = open(os.path.join(MP, "companies.lua"), encoding="utf-8").read()
 SHARED = open(os.path.join(MP, "shared_infra.lua"), encoding="utf-8").read()
+lua.globals().FEES = open(os.path.join(MP, "station_fees.lua"), encoding="utf-8").read()
 CM = lua.execute(r'''
 local COMP, SHARED = ...
 package.preload["mp.shared_infra"] = function() return assert(load(SHARED, "@shared_infra.lua"))() end
+package.preload["mp.station_fees"] = function() return assert(load(FEES, "@station_fees.lua"))() end
 api = { gui = {} }
 game = {}
 local CM = { ticks = 0, escName = function(s) return s end, unescName = function(s) return s end }

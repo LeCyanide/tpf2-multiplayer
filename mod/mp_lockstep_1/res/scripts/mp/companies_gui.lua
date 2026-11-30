@@ -19,7 +19,8 @@
 --   new company     name, colour, vehicle paint toggle, password; CREATE / CANCEL
 --   settings        name + RENAME, colour, vehicle paint toggle, password with
 --                   ONE button (set, or remove when the field is empty), and one
---                   toggle opening / closing your stations to everyone
+--                   toggle opening / closing your stations to everyone, and
+--                   the station fee: MODEL (free / profit / maintenance) and -5% / +5%
 --   the last note from the sim, dimmed
 -- A row pool (CM.CO_GUI_ROWS) is built once and shown / hidden: rebuilding
 -- widgets on every refresh lost clicks, and a rebuilt ComboBox reset the
@@ -46,6 +47,11 @@ function CM.coGuiParse(kv)
 	out.joined = kv.cojoined ~= "0"
 	out.migrated = CM.unescName(kv.comig or "")
 	out.note = kv.conote or ""
+	-- station fees (station_fees.lua): cofee=<cid>:<code>,...  cofeelast=<month>:<in>:<out>
+	out.fee = {}
+	for cid, code in tostring(kv.cofee or ""):gmatch("(%d+):([%a]+:?%d*)") do out.fee[tonumber(cid)] = code end
+	local fm, fi, fo = tostring(kv.cofeelast or ""):match("^(%d+):(%d+):(%d+)$")
+	out.feeLast = fm and { month = tonumber(fm), i = tonumber(fi), o = tonumber(fo) } or nil
 	for _, v in ipairs(kv.coList or {}) do
 		local cid, color, paint, locked, name, members, playing, open = v:match("^(%d+):(%d+):(%d):(%d):([^:]*):([^:]*):([^:]*):(.*)$")
 		if cid then
@@ -288,6 +294,24 @@ function CM.coGuiBuild(D, box)
 		local me = D.coState and D.coMine and D.coState.byId[D.coMine]
 		if me then CM.coGuiSend("CMOPEN * " .. (me.open == "*" and "0" or "1")) end
 	end)
+	-- the station fee: one model for all your stations, and its rate in 5% steps
+	D.coFeeText = CM.coGuiText("")
+	local function feeSend(model, rate)
+		if D.coMine then CM.coGuiSend(string.format("CMFEE %s %d", model, rate)) end
+	end
+	local function feeNow()
+		local code = D.coState and D.coMine and D.coState.fee and D.coState.fee[D.coMine]
+		return CM.feeParse(code)
+	end
+	D.coFeeModelBtn, D.coFeeModelTv = CM.coGuiButtonTv("Fee: free", function()
+		local model = feeNow()
+		local nxt = CM.FEE_ORDER[1]
+		for i, m in ipairs(CM.FEE_ORDER) do if m == model then nxt = CM.FEE_ORDER[i % #CM.FEE_ORDER + 1] end end
+		feeSend(nxt, CM.FEE_MODELS[nxt].def)
+	end)
+	D.coFeeDown = CM.coGuiButton("-5%", function() local m, r = feeNow(); if m ~= "free" then feeSend(m, r - CM.FEE_STEP) end end)
+	D.coFeeUp = CM.coGuiButton("+5%", function() local m, r = feeNow(); if m ~= "free" then feeSend(m, r + CM.FEE_STEP) end end)
+	D.coFeeLastText = CM.coGuiText("", "mpCoDim")
 	local sl = { CM.coGuiBox({ CM.coGuiText("Name"), D.coRename, CM.coGuiButton("Rename", function()
 		if not D.coMine then return end
 		CM.coGuiSend("CMNAME " .. D.coMine .. " " .. CM.coGuiGet(D.coRename))
@@ -301,6 +325,8 @@ function CM.coGuiBuild(D, box)
 	sl[#sl + 1] = D.coPaintBtn
 	sl[#sl + 1] = CM.coGuiBox({ CM.coGuiText("Password"), D.coPwInput, D.coPwBtn }, "mpCompanyPwRow")
 	sl[#sl + 1] = CM.coGuiBox({ D.coOpenText, D.coOpenBtn }, "mpCompanyOpenAll")
+	sl[#sl + 1] = CM.coGuiBox({ D.coFeeText, D.coFeeModelBtn, D.coFeeDown, D.coFeeUp }, "mpCompanyFee")
+	sl[#sl + 1] = D.coFeeLastText
 	D.coSetBox = CM.coGuiBox(sl, "mpCompanySettings", "VERTICAL")
 	V:addItem(D.coSetBox)
 	-- the companies
@@ -509,6 +535,15 @@ function CM.coGuiRefresh(D, kv, guiTick)
 		CM.coGuiSetText(D, "pwBtn", D.coPwBtnTv, typed and (me.locked and "CHANGE" or "SET") or "REMOVE")
 		CM.coGuiSetText(D, "openText", D.coOpenText, "Your stations: open to " .. CM.coGuiOpenText(me.open, st))
 		CM.coGuiSetText(D, "openBtn", D.coOpenBtnTv, me.open == "*" and "CLOSE TO ALL" or "OPEN TO ALL")
+		local fm, fr = CM.feeParse(st.fee and st.fee[me.cid])
+		CM.coGuiSetText(D, "feeText", D.coFeeText, "Station fee: " .. CM.feeText(fm, fr))
+		CM.coGuiSetText(D, "feeModel", D.coFeeModelTv, fm == "profit" and "PROFIT SHARE" or (fm == "maint" and "MAINTENANCE SHARE" or "FREE"))
+		local f = fm ~= "free" and CM.FEE_MODELS[fm]
+		CM.coGuiShow(D.coFeeDown, f and fr > f.min)
+		CM.coGuiShow(D.coFeeUp, f and fr < f.max)
+		local fl = st.feeLast
+		CM.coGuiSetText(D, "feeLast", D.coFeeLastText, fl and string.format("Last month: received %d, paid %d", fl.i, fl.o) or "")
+		CM.coGuiShow(D.coFeeLastText, fl ~= nil)
 	end
 	-- the note: a local hint until the sim says something new; the loading wait wins
 	if st.note ~= "" and st.note ~= D.coNoteSeen then D.coNoteSeen = st.note; D.coHint = nil end
