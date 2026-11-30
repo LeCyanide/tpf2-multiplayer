@@ -52,6 +52,8 @@ function CM.coGuiParse(kv)
 	for cid, code in tostring(kv.cofee or ""):gmatch("(%d+):([%a]+:?%d*)") do out.fee[tonumber(cid)] = code end
 	local fm, fi, fo = tostring(kv.cofeelast or ""):match("^(%d+):(%d+):(%d+)$")
 	out.feeLast = fm and { month = tonumber(fm), i = tonumber(fi), o = tonumber(fo) } or nil
+	out.feeItems = {}
+	for v in tostring(kv.cofeeitems or ""):gmatch("[^,]+") do out.feeItems[#out.feeItems + 1] = CM.unescName(v) end
 	for _, v in ipairs(kv.coList or {}) do
 		local cid, color, paint, locked, name, members, playing, open = v:match("^(%d+):(%d+):(%d):(%d):([^:]*):([^:]*):([^:]*):(.*)$")
 		if cid then
@@ -390,7 +392,9 @@ function CM.coGuiBuild(D, box)
 		end
 	end)
 	D.coSelOpenRow = CM.coGuiBox({ D.coSelOpenText, D.coAccessBtn }, "mpCompanySelOpen")
-	D.coSelBox = CM.coGuiBox({ D.coSelText, D.coSelPwRow, D.coSelActions, D.coSelOpenRow }, "mpCompanySelected", "VERTICAL")
+	-- what that company charges for its stations (station_fees.lua)
+	D.coSelFeeText = CM.coGuiText("", "mpCoDim")
+	D.coSelBox = CM.coGuiBox({ D.coSelText, D.coSelPwRow, D.coSelActions, D.coSelOpenRow, D.coSelFeeText }, "mpCompanySelected", "VERTICAL")
 	V:addItem(D.coSelBox)
 	-- delete: who takes over
 	D.coDelText = CM.coGuiText("")
@@ -499,6 +503,9 @@ function CM.coGuiRefresh(D, kv, guiTick)
 			CM.coGuiSetText(D, "selOpen", D.coSelOpenText, "Its vehicles may " .. (allowed and "" or "not ") .. "stop at your stations")
 			CM.coGuiSetText(D, "access", D.coAccessTv, allowed and "DENY" or "ALLOW")
 		end
+		local sm, sr = CM.feeParse(st.fee and st.fee[sel.cid])
+		CM.coGuiShow(D.coSelFeeText, st.mode == "companies")
+		CM.coGuiSetText(D, "selFee", D.coSelFeeText, CM.coGuiWrap("Its stations charge: " .. CM.feeText(sm, sr)))
 	end
 	-- delete (replaces the selected company's actions while open)
 	local delOpen = D.coDelOpen and other
@@ -536,13 +543,15 @@ function CM.coGuiRefresh(D, kv, guiTick)
 		CM.coGuiSetText(D, "openText", D.coOpenText, "Your stations: open to " .. CM.coGuiOpenText(me.open, st))
 		CM.coGuiSetText(D, "openBtn", D.coOpenBtnTv, me.open == "*" and "CLOSE TO ALL" or "OPEN TO ALL")
 		local fm, fr = CM.feeParse(st.fee and st.fee[me.cid])
-		CM.coGuiSetText(D, "feeText", D.coFeeText, "Station fee: " .. CM.feeText(fm, fr))
+		CM.coGuiSetText(D, "feeText", D.coFeeText, CM.coGuiWrap("Station fee: " .. CM.feeText(fm, fr), 40))
 		CM.coGuiSetText(D, "feeModel", D.coFeeModelTv, fm == "profit" and "PROFIT SHARE" or (fm == "maint" and "MAINTENANCE SHARE" or "FREE"))
 		local f = fm ~= "free" and CM.FEE_MODELS[fm]
 		CM.coGuiShow(D.coFeeDown, f and fr > f.min)
 		CM.coGuiShow(D.coFeeUp, f and fr < f.max)
 		local fl = st.feeLast
-		CM.coGuiSetText(D, "feeLast", D.coFeeLastText, fl and string.format("Last month: received %d, paid %d", fl.i, fl.o) or "")
+		local lastText = fl and string.format("Last month: received %d, paid %d", fl.i, fl.o) or ""
+		if fl and #st.feeItems > 0 then lastText = lastText .. string.char(10) .. "  " .. table.concat(st.feeItems, string.char(10) .. "  ") end
+		CM.coGuiSetText(D, "feeLast", D.coFeeLastText, lastText)
 		CM.coGuiShow(D.coFeeLastText, fl ~= nil)
 	end
 	-- the note: a local hint until the sim says something new; the loading wait wins

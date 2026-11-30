@@ -131,14 +131,26 @@ company charges it nothing. A company never pays itself.
   engine reports for profit or maintenance on other machines never matters, so a
   number that differs between machines cannot split the worlds. `co.feeLast` (in the
   save) makes each month settle once, also across a leader change.
-- The menu shows the setting and "Last month: received X, paid Y" for your company
-  (dash lines `cofee=` and `cofeelast=`).
+- The menu shows the setting and "Last month: received X, paid Y" for your company,
+  with up to five lines of breakdown ("paid Ada's company 400 (line Coal 1)"), and
+  what the selected other company charges for its stations (dash lines `cofee=`,
+  `cofeelast=`, `cofeeitems=`).
+- The monthly settlement carries a breakdown (`det=`, display only, at most 24 items,
+  biggest first) by line (profit share) and station (maintenance share), with the
+  names the leader sees. Each player's COMPANIES-tab note after the month names the
+  biggest three items for its company.
+- When a player's own line create or edit applies with stops at another company's
+  charging stations, the COMPANIES-tab note says what they charge
+  (`CM.feeLineNotice`, called from `lines.lua`), once per line until the charging
+  owners on it change.
 
-**Tests.** `tools/station_fee_test.py` (45 checks): the setting and its limits on
+**Tests.** `tools/station_fee_test.py` (57 checks): the setting and its limits on
 every machine, the save, the sums (profit split, pickup stops, losses, closed
 stations, two owners on one line, maintenance split, rounding), the booking on both
 machines, the month dedupe, the leader-only tick, and reading lines and station
-groups from the engine into the sums.
+groups from the engine into the sums, the breakdown (order, odd names, the 24-item
+cap) and the line notice (shown once, again on a fee change, never for free or own
+stations).
 
 ### What is missing, in order
 
@@ -164,16 +176,26 @@ groups from the engine into the sums.
    `FEE: month N co2 -> co1 <amount>`; both maps' balances must still agree (no
    `$$ COMPANY WALLETS` gap in `lockstep_<letter>.log`). Then save, reload, and check
    the setting survived and the month is not charged twice.
-4. **Polish once it works:** a line in the station window saying what its owner
-   charges; a per-line breakdown in the monthly note; a decision on whether the
-   leader should skip months while the game is paused at a month boundary (today
-   the next tick after the date changes settles it).
+4. **Polish still open:**
+   - **The fee in the game's own station window.** That window is engine UI; adding a
+     line to it needs either a GUI-state hook on the entity window or the slice's
+     native window patch (like the foreign-window styling). Neither can be checked
+     without the game, so for now the fee shows in the COMPANIES tab (the selected
+     company's "Its stations charge: ...") and in the note when a line starts using
+     a charging station.
+   - **The notice only appears in the COMPANIES tab note.** A line edit that the slice
+     did not cancel (it applied natively and ships unarmed) skips the replay on its
+     originator and so gives no notice; a toast or chat line would be more visible.
+     Check in the live test whether players notice it at all.
+   - Paused games need no special case: settlement follows the in-game date, which
+     does not move while paused, and each month settles once.
 
 Known limits of the prototype: the leader's world is the reference, so a leader
 whose world has drifted charges from drifted numbers (the desync detector already
 flags that world); a month in which the session had no leader running (everyone
-offline) is never charged; and nothing checks the fee in the line editor, so a
-player learns of it from the menu, not when adding the stop.
+offline) is never charged; and the line editor itself shows nothing about a fee:
+the player learns of it from the COMPANIES tab note once the line applies, not
+while hovering the stop.
 
 ## Changes
 

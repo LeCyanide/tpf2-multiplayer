@@ -192,7 +192,7 @@ for m, lead in ((A, True), (B, False)):
       CM.feeTestMonth = 24300
       CM.feeMonthNow = function() return CM.feeTestMonth end
       CM.feeCollect = function()
-        return { { cid = 2, lid = 50, profit = 8000, stops = { 1, 2 } } }, {}
+        return { { cid = 2, lid = 50, profit = 8000, stops = { 1, 2 }, name = "Coal 1" } }, {}
       end''', m.cm(), lead)
 A.cm().feeTick(); B.cm().feeTick()
 check("first look only remembers the month", len(A.T.sent) == 0 and len(B.T.sent) == 0)
@@ -213,6 +213,63 @@ check("... 10% x 8000 x 1/2 = 400 reaches the owner on every machine", wallet(B,
       str((wallet(A, 1) - a1, wallet(B, 1) - a1)))
 A.cm().feeTick()
 check("no second settlement in the same month", len(A.T.sent) == 0)
+check("the settlement carries the breakdown by line, name escaped", sent_a[0].get("det") == "2>1:L:Coal%201=400", str(sent_a[0].get("det")))
+check("the paying player's note names the line and the amount",
+      "paid Ada's company 400 (line Coal 1)" in str(B.cm().cmLastNote), str(B.cm().cmLastNote))
+check("the owner's note says what it received and from whom",
+      "received 400 from Bob's company (line Coal 1)" in str(A.cm().cmLastNote), str(A.cm().cmLastNote))
+gb = B.T.parseDash()
+check("the menu gets the breakdown for its own company", list(gb.feeItems.values()) == ["paid Ada's company 400 (line Coal 1)"],
+      str(list(gb.feeItems.values())))
+
+
+# ---------------- the breakdown (pure) ----------------
+run_items = A.L.execute(r'''
+local CM = ...
+return function(lines, stations, fees)
+  local function feeOf(cid) local f = fees[cid]; if not f then return "free", 0 end; return f[1], f[2] end
+  local _, _, items = CM.feeSettle(lines, stations, feeOf, nil)
+  local enc = CM.feeEncodeItems(items)
+  local back = CM.feeDecodeItems(enc)
+  local out = {}
+  for _, x in ipairs(back) do out[#out + 1] = string.format("%d>%d %s [%s] %d", x[1], x[2], x[3], x[4], x[5]) end
+  return table.concat(out, " | "), enc
+end''', A.cm())
+items, enc = run_items(to_lua(A.L, [{"cid": 2, "profit": 4000, "stops": [1, 2], "name": "Ore, east: run=2"},
+                                    {"cid": 2, "profit": 10000, "stops": [1, 2], "name": "Main"}]),
+                       to_lua(A.L, [{"cid": 3, "maint": 1000, "users": {2: 1, 3: 1}, "name": "Mill"}]),
+                       to_lua(A.L, {1: ["profit", 10], 3: ["maint", 20]}))
+check("the breakdown lists each line and station, biggest first, and survives odd names (commas, colons, =)",
+      items == "2>1 L [Main] 500 | 2>1 L [Ore, east: run=2] 200 | 2>3 S [Mill] 100",
+      items)
+many = [{"cid": 2, "profit": 1000 + i, "stops": [1, 2], "name": f"L{i}"} for i in range(40)]
+_, enc = run_items(to_lua(A.L, many), to_lua(A.L, []), to_lua(A.L, {1: ["profit", 10]}))
+check("at most 24 items ship", enc.count(",") == 23, str(enc.count(",") + 1))
+
+
+# ---------------- the notice when a line uses charging stations ----------------
+A, B, s = session()
+pid1, pid2 = B.cm().cmCompanyPid[1], B.cm().cmCompanyPid[2]
+B.L.execute('''local CM, pid1, pid2 = ...
+  local W = { [500] = pid1, [501] = pid2 }
+  local real = api.engine.getComponent
+  api.engine.getComponent = function(eid, t)
+    if t == "PO" and W[eid] then return { player = W[eid] } end
+    return real(eid, t)
+  end''', B.cm(), pid1, pid2)
+notice = lambda groups, key: B.cm().feeLineNotice(2, to_lua(B.L, groups), key)
+check("no notice while the other company's stations are free", notice([500, 501], "b:1") is None)
+s.request(A, "CMFEE profit 15")
+s.pump()
+n1 = notice([500, 501], "b:1")
+check("a line through a charging station tells its player what it costs", n1 == "Ada's company charges 15% of the profit of lines that use them",
+      str(n1))
+check("... shown in the COMPANIES tab note", "station fee on this line: Ada's company charges 15%" in str(B.cm().cmLastNote), str(B.cm().cmLastNote))
+check("... once per line, not on every edit", notice([500, 501, 500], "b:1") is None)
+s.request(A, "CMFEE maint 20")
+s.pump()
+check("... and again when the fee changes", "20% of their maintenance" in str(notice([500], "b:1")))
+check("its own stations never raise a notice", notice([501], "b:2") is None)
 
 
 # ---------------- reading the world (feeCollect) ----------------

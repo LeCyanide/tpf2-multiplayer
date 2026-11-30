@@ -83,18 +83,25 @@ function CM.feeText(model, rate)
 end
 
 -- ---------- the month's sums (pure: no engine, same input -> same output) ----------
--- lines:    { { cid = the line's company, profit = number or nil, stops = { owner cid or false, ... } }, ... }
--- stations: { { cid = owner, maint = number or nil, users = { [cid] = line stops there } }, ... }
+-- lines:    { { cid = the line's company, profit = number or nil, stops = { owner cid or false, ... }, name = optional }, ... }
+-- stations: { { cid = owner, maint = number or nil, users = { [cid] = line stops there }, name = optional }, ... }
 -- feeOf(cid) -> model, rate;  openFn(owner, user) -> bool (nil: everyone is allowed)
 -- Returns the transfers { { payer, payee, amount }, ... } sorted by payer, payee
--- (whole money units, rounded half up per pair, zero amounts dropped), and a list
--- of what was skipped and why, for the log.
+-- (whole money units, rounded half up per pair, zero amounts dropped), a list of
+-- what was skipped and why, for the log, and the breakdown for the players:
+-- { { payer, payee, "L" (a line's profit share) or "S" (a station's maintenance
+-- share), name, amount }, ... }, biggest first (each rounded on its own, so the
+-- items of a pair can differ from its total by rounding: display only).
 function CM.feeSettle(lines, stations, feeOf, openFn)
-	local owe, skipped = {}, {}
-	local function add(payer, payee, x)
+	local owe, skipped, parts = {}, {}, {}
+	local function add(payer, payee, x, kind, name)
 		if x <= 0 then return end
 		owe[payer] = owe[payer] or {}
 		owe[payer][payee] = (owe[payer][payee] or 0) + x
+		local k = payer .. ">" .. payee .. ":" .. kind .. ":" .. tostring(name)
+		local it = parts[k]
+		if not it then it = { payer, payee, kind, tostring(name), 0 }; parts[k] = it end
+		it[5] = it[5] + x
 	end
 	local function allowed(owner, user) return openFn == nil or openFn(owner, user) end
 	for i, ln in ipairs(lines or {}) do
@@ -115,7 +122,7 @@ function CM.feeSettle(lines, stations, feeOf, openFn)
 				elseif ln.profit > 0 then
 					for owner, k in pairs(share) do
 						local _, rate = feeOf(owner)
-						add(ln.cid, owner, ln.profit * rate / 100 * k / n)
+						add(ln.cid, owner, ln.profit * rate / 100 * k / n, "L", ln.name or ("line " .. i))
 					end
 				end
 			end
@@ -133,7 +140,7 @@ function CM.feeSettle(lines, stations, feeOf, openFn)
 					skipped[#skipped + 1] = string.format("station %d (co%d): maintenance unknown", i, st.cid)
 				elseif st.maint > 0 then
 					for user, k in pairs(st.users) do
-						if user ~= st.cid and allowed(st.cid, user) then add(user, st.cid, st.maint * rate / 100 * k / total) end
+						if user ~= st.cid and allowed(st.cid, user) then add(user, st.cid, st.maint * rate / 100 * k / total, "S", st.name or ("station " .. i)) end
 					end
 				end
 			end
@@ -147,7 +154,38 @@ function CM.feeSettle(lines, stations, feeOf, openFn)
 		end
 	end
 	table.sort(out, function(p, q) if p[1] ~= q[1] then return p[1] < q[1] end return p[2] < q[2] end)
-	return out, skipped
+	local items = {}
+	for _, it in pairs(parts) do
+		local amt = math.floor(it[5] + 0.5)
+		if amt > 0 then items[#items + 1] = { it[1], it[2], it[3], it[4], amt } end
+	end
+	table.sort(items, function(p, q)
+		if p[5] ~= q[5] then return p[5] > q[5] end
+		if p[1] ~= q[1] then return p[1] < q[1] end
+		if p[2] ~= q[2] then return p[2] < q[2] end
+		if p[3] ~= q[3] then return p[3] < q[3] end
+		return p[4] < q[4]
+	end)
+	return out, skipped, items
+end
+-- wire form of the breakdown: "2>1:L:Coal%20line=250,..." (names escaped), at most
+-- CM.FEE_DETAIL_MAX items, biggest first; what does not fit is left out (the totals
+-- in params are complete either way)
+CM.FEE_DETAIL_MAX = 24
+function CM.feeEncodeItems(items)
+	local parts = {}
+	for i, x in ipairs(items or {}) do
+		if i > CM.FEE_DETAIL_MAX then break end
+		parts[#parts + 1] = string.format("%d>%d:%s:%s=%d", x[1], x[2], x[3], CM.escName(x[4]), x[5])
+	end
+	return #parts > 0 and table.concat(parts, ",") or "-"
+end
+function CM.feeDecodeItems(s)
+	local out = {}
+	for payer, payee, kind, name, amt in tostring(s or ""):gmatch("(%d+)>(%d+):([LS]):([^=,]*)=(%d+)") do
+		out[#out + 1] = { tonumber(payer), tonumber(payee), kind, CM.unescName(name), tonumber(amt) }
+	end
+	return out
 end
 -- wire form of the transfers: "2>1=1500;3>1=20"
 function CM.feeEncode(t)
@@ -184,6 +222,15 @@ function CM.feeGroupOwner(sg)
 	end
 	return CM.cmCompanyOfPid(owner)
 end
+-- an entity's display name (a line, a station group), or nil
+function CM.feeNameOf(eid)
+	local name
+	pcall(function()
+		local nc = api.engine.getComponent(eid, api.type.ComponentType.NAME)
+		if nc and type(nc.name) == "string" and nc.name ~= "" then name = nc.name end
+	end)
+	return name
+end
 -- this world's lines and the stations they use, in the shape CM.feeSettle takes
 function CM.feeCollect()
 	local lines, byGroup, groups = {}, {}, {}
@@ -210,7 +257,7 @@ function CM.feeCollect()
 			end
 			local profit
 			pcall(function() profit = CM.feeLineProfit(lid) end)
-			lines[#lines + 1] = { cid = cid, lid = lid, profit = profit, stops = stops }
+			lines[#lines + 1] = { cid = cid, lid = lid, profit = profit, stops = stops, name = CM.feeNameOf(lid) }
 		end
 	end
 	table.sort(groups)
@@ -218,6 +265,7 @@ function CM.feeCollect()
 	for _, sg in ipairs(groups) do
 		local st = byGroup[sg]
 		if CM.feeOf(st.cid) == "maint" then pcall(function() st.maint = CM.feeStationMaint(sg) end) end
+		st.name = CM.feeNameOf(sg)
 		stations[#stations + 1] = st
 	end
 	return lines, stations
@@ -256,13 +304,13 @@ function CM.feeTick()
 	if not CM.feeAnyCharges() then CM.feeDue = nil; return end
 	local ended = due
 	local lines, stations = CM.feeCollect()
-	local t, skipped = CM.feeSettle(lines, stations, CM.feeOf, CM.cmStationOpen)
+	local t, skipped, items = CM.feeSettle(lines, stations, CM.feeOf, CM.cmStationOpen)
 	for _, s in ipairs(skipped) do CM.cmLog("FEE: " .. s .. " -- charges nothing this month (source not wired: docs/SHARED_INFRA.md)") end
 	CM.cmLog(string.format("FEE: month %d settled from %d line(s), %d station(s): %s", ended, #lines, #stations,
 		#t > 0 and CM.feeEncode(t) or "nothing to pay"))
 	CM.feePending, CM.feePendingAt = ended, CM.ticks or 0
 	-- an empty settlement still ships: it marks the month done on every machine
-	CM.scheduleLocal("CMFEEPAY", { month = ended, params = #t > 0 and CM.feeEncode(t) or "-" })
+	CM.scheduleLocal("CMFEEPAY", { month = ended, det = CM.feeEncodeItems(items), params = #t > 0 and CM.feeEncode(t) or "-" })
 end
 
 -- ---------- at the stamp, on every machine ----------
@@ -297,10 +345,14 @@ function CM.feeExecPay(c)
 			lost = lost + 1
 		end
 	end
-	co.feeBook = { month = month, by = book }
+	-- the breakdown, as the leader saw it: kept for the menu (display only, not saved)
+	local items = CM.feeDecodeItems(c.det)
+	co.feeBook = { month = month, by = book, items = items }
 	local mine = CM.cmMyCompany and book[CM.cmMyCompany]
 	if mine then
-		CM.cmNote(string.format("station fees: %s received %d, paid %d", CM.cmNameOf(CM.cmMyCompany), mine.i, mine.o))
+		local top = CM.feeMyItems(3)
+		CM.cmNote(string.format("station fees: %s received %d, paid %d%s", CM.cmNameOf(CM.cmMyCompany), mine.i, mine.o,
+			#top > 0 and (" -- " .. table.concat(top, "; ")) or ""))
 	end
 	CM.cmLog(string.format("FEE: month %d booked %d transfer(s)%s", month, booked, lost > 0 and string.format(", %d skipped", lost) or ""))
 end
@@ -311,6 +363,47 @@ function CM.feeExecSet(c, cid, it, who)
 	it.fee = (model ~= "free") and CM.feeCode(model, rate) or nil
 	CM.cmNote(string.format("%s set %s's station fee: %s", who, CM.cmNameOf(cid), CM.feeText(model, rate)))
 end
+-- this machine's company's share of last month's breakdown, as text, biggest first
+--   "paid Ada's company 250 (line Coal 1)"  /  "received 90 from Bob's company (station Mill)"
+function CM.feeMyItems(n)
+	local b, me = CM.co.feeBook, CM.cmMyCompany
+	local out = {}
+	if not b or not b.items or not me then return out end
+	for _, x in ipairs(b.items) do
+		local what = (x[3] == "L" and "line " or "station ") .. x[4]
+		if x[1] == me then out[#out + 1] = string.format("paid %s %d (%s)", CM.cmNameOf(x[2]), x[5], what)
+		elseif x[2] == me then out[#out + 1] = string.format("received %d from %s (%s)", x[5], CM.cmNameOf(x[1]), what) end
+		if #out >= (n or 5) then break end
+	end
+	return out
+end
+-- What a line about to use other companies' stations will be charged: a note on
+-- the ORIGINATOR when its own line create / edit applies (lines.lua), once per
+-- line until the set of charging owners on it changes. Display only.
+CM.feeNoticed = {}
+function CM.feeLineNotice(userCid, groups, lineKey)
+	CM.cmEnsure()
+	userCid = tonumber(userCid)
+	if CM.cmMode ~= "companies" or not userCid then return nil end
+	local owners, seen = {}, {}
+	for _, sg in ipairs(groups or {}) do
+		local owner = CM.feeGroupOwner(sg)
+		if owner and owner ~= userCid and not seen[owner] and CM.feeOf(owner) ~= "free" then
+			seen[owner] = true
+			owners[#owners + 1] = owner
+		end
+	end
+	table.sort(owners)
+	local parts = {}
+	for _, owner in ipairs(owners) do parts[#parts + 1] = CM.cmNameOf(owner) .. " charges " .. CM.feeText(CM.feeOf(owner)) end
+	local text = table.concat(parts, "; ")
+	local key = tostring(lineKey or "?")
+	if CM.feeNoticed[key] == text then return nil end
+	CM.feeNoticed[key] = text
+	if text == "" then return nil end
+	CM.cmNote("station fee on this line: " .. text)
+	return text
+end
 -- the menu's dash line: cofee=<cid>:<code>,...  and cofeelast=<month>:<received>:<paid> for this machine's company
 function CM.feeDashLines()
 	local parts = {}
@@ -319,6 +412,9 @@ function CM.feeDashLines()
 	local b = CM.co.feeBook
 	local mine = b and CM.cmMyCompany and (b.by[CM.cmMyCompany] or { i = 0, o = 0 })
 	out[#out + 1] = "cofeelast=" .. (mine and string.format("%d:%d:%d", b.month, mine.i, mine.o) or "")
+	local my = CM.feeMyItems(5)
+	for i, v in ipairs(my) do my[i] = CM.escName(v) end
+	out[#out + 1] = "cofeeitems=" .. table.concat(my, ",")
 	return out
 end
 
