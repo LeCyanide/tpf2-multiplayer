@@ -1,0 +1,290 @@
+# Log excerpts: 2026-11-30 session, host (player a) only, mod 0.7.1.100 (origin/dev)
+# Extracted from game_stdout.txt / game_netpunch_lobby_proc.log / tpf2_slice.log of the host.
+# Player names, Windows user folder and network details removed. Game time "t=" is in game units.
+# Analysis: README.md in this folder.
+
+### 1. Lobby (host): how player b joined -- game_netpunch_lobby_proc.log
+[host] JOIN (local steam tunnel) as '<player b>' (late -- the host is in a world)
+[host] live join for '<player b>': the session keeps running; the menu's hot-join save serves it and it catches up on the command history
+
+### 2. Game log (host = a): load, b's hot join and catch-up -- game_stdout.txt lines 540-1000
+[ls-a] identity a (peer b)
+[ls-a]   base C:/Users/<user>/AppData/Local/tpf2mp/data/  [LOCALAPPDATA (identity file found)]
+[ls-a] LOADGATE: we are the leader -- the session clock; holding only for roster members still loading
+[ls-a] LOADGATE: every roster member is in (nobody) -- releasing
+[ls-a] CM: companies restored from the save (v2): 2 companies, mode companies, this world's player plays co1
+[ls-a] hash t=4812: this game entered that interval at 4819.6 rather than crossing its start (a load) -- the sample is not comparable with anyone else's and is not published
+[ls-a] hash t=4800: this game entered that interval at 4819.8 rather than crossing its start (a load) -- the sample is not comparable with anyone else's and is not published
+[ls-a] alive t=4842 peer=? queued=0 desyncs=0
+[ls-a] alive t=4902 peer=? queued=0 desyncs=0
+[ls-a] HIST: b loaded a save taken at 4818.4 -- every later save holds what was stamped at or before it; prunable once everyone is in
+[ls-a] HIST: b needs everything after 4818.4 -- 1 command(s) from 1 origin(s) in 1 run(s) queued
+[ls-a] HIST: 1 command(s) sent to b
+[ls-a] SCHED CMJOIN seq=227 at=4915.6000 (now=4915.2000)
+[ls-a] APPLY CMJOIN seq=227 origin=a at=4915.6 now=4915.6 lag=0.0 step=24578 late=0
+[ls-a] company: <player a> joined: back in their company
+[ls-a] EXEC_DELAY auto: 0.4 -> 1.8 (worst peer b: round trip 331+-247 ms, one way 462 ms at 2.97 units/s)
+[ls-a] EXEC_DELAY auto: 1.8 -> 1.4 (worst peer b: round trip 242+-63 ms, one way 234 ms at 2.48 units/s)
+
+### 3. Commands between the last agreeing wallet check (t=4944) and the first gap (t=4992) -- lines 1083-1234
+[ls-a] VPOS t=4944 vs b @4944.0: n=17/17 mean=0.00 m max=0.00 m over1m=0 over10m=0
+[ls-a] RECV CMJOIN seq=141 at=4975 from b spare=1.20
+[ls-a] RECV CMJOIN seq=141 at=4975 from b spare=1.00
+[ls-a] SCHED SPEEDVOTE seq=230 at=4975.8000 (now=4975.2000)
+[ls-a] APPLY CMJOIN seq=141 origin=b at=4975.6 now=4975.6 lag=0.0 step=24878 late=0
+[ls-a] company: <player b> joined: back in their company
+[ls-a] APPLY SPEEDVOTE seq=230 origin=a at=4975.8 now=4975.8 lag=0.0 step=24879 late=0
+[ls-a] EXEC SPEEDVOTE seq=230 origin=a: A votes 1x
+[ls-a] LUPDATE: a:221 decoded, 1 stop(s), wait 180 (no vehicles: applied here now, the others at the stamp)
+[ls-a] SCHED LUPDATE seq=231 at=4983.2000 (now=4982.6000)
+[ls-a] LUPDATE a:221: applied here at once (no vehicles) stops=1 success=true (platforms assigned here)
+[ls-a] APPLY LUPDATE seq=231 origin=a at=4983.2 now=4983.2 lag=0.0 step=24916 late=0
+[ls-a] LUPDATE seq=231: originator already applied locally, skipping
+[ls-a] LUPDATE: a:221 decoded, 2 stop(s), wait 180 (no vehicles: applied here now, the others at the stamp)
+[ls-a] SCHED LUPDATE seq=232 at=4984.0000 (now=4983.4000)
+[ls-a] LUPDATE a:221: applied here at once (no vehicles) stops=2 success=true (platforms assigned here)
+[ls-a] APPLY LUPDATE seq=232 origin=a at=4984.0 now=4984.0 lag=0.0 step=24920 late=0
+[ls-a] LUPDATE seq=232: originator already applied locally, skipping
+[ls-a] RECV SPEEDVOTE seq=142 at=4984 from b spare=0.60
+[ls-a] RECV SPEEDVOTE seq=142 at=4984 from b spare=0.40
+[ls-a] APPLY SPEEDVOTE seq=142 origin=b at=4984.8 now=4984.8 lag=0.0 step=24924 late=0
+[ls-a] EXEC SPEEDVOTE seq=142 origin=b: B votes 4x
+[ls-a] SCHED LUPDATE seq=233 at=4985.8000 (now=4985.2000)
+[ls-a] LUPDATE a:221: applied here at once (no vehicles) stops=2 success=true
+[ls-a] RECV SPEEDVOTE seq=143 at=4986 from b spare=0.80
+[ls-a] APPLY LUPDATE seq=233 origin=a at=4985.8 now=4985.8 lag=0.0 step=24929 late=0
+[ls-a] LUPDATE seq=233: originator already applied locally, skipping
+[ls-a] RECV SPEEDVOTE seq=143 at=4986 from b spare=0.60
+[ls-a] APPLY SPEEDVOTE seq=143 origin=b at=4986.6 now=4986.6 lag=0.0 step=24933 late=0
+[ls-a] EXEC SPEEDVOTE seq=143 origin=b: B votes 2x (was 4x)
+[ls-a] EXEC_DELAY auto: 0.6 -> 0.8 (worst peer b: round trip 290+-155 ms, one way 350 ms at 0.58 units/s)
+[ls-a] SCHED LUPDATE seq=234 at=4988.8000 (now=4988.0000)
+[ls-a] APPLY LUPDATE seq=234 origin=a at=4988.8 now=4988.8 lag=0.0 step=24944 late=0
+[ls-a] LUPDATE seq=234: originator already applied locally, skipping
+[ls-a] SCHED SPEEDVOTE seq=235 at=4990.8000 (now=4990.0000)
+[ls-a] EXEC_DELAY auto: 0.8 -> 1.0 (worst peer b: round trip 582+-431 ms, one way 772 ms at 0.72 units/s)
+[ls-a] APPLY SPEEDVOTE seq=235 origin=a at=4990.8 now=4990.8 lag=0.0 step=24954 late=0
+[ls-a] EXEC SPEEDVOTE seq=235 origin=a: A votes 2x (was 1x)
+[ls-a] $$ COMPANY WALLETS t=4992 vs b: co1 3473095/20000000 vs 3489761/20000000, co3 8605791/30000000 vs 8580791/30000000
+
+### 4. Company wallets as compared (a vs b), t=4860..6288
+[ls-a] $$ COMPANY WALLETS t=4860 vs b: agree again
+[ls-a] $$ COMPANY WALLETS t=4992 vs b: co1 3473095/20000000 vs 3489761/20000000, co3 8605791/30000000 vs 8580791/30000000
+[ls-a] $$ COMPANY WALLETS t=5040 vs b: co1 3270082/20000000 vs 3286748/20000000, co3 8177795/30000000 vs 8152795/30000000
+[ls-a] $$ COMPANY WALLETS t=5088 vs b: co1 3240640/20000000 vs 3273973/20000000, co3 8177795/30000000 vs 8127795/30000000
+[ls-a] $$ COMPANY WALLETS t=5136 vs b: co1 3673416/20000000 vs 3723415/20000000, co3 7734174/30000000 vs 7659174/30000000
+[ls-a] $$ COMPANY WALLETS t=5184 vs b: co1 3026594/20000000 vs 3093259/20000000, co3 11354628/30000000 vs 11254628/30000000
+[ls-a] $$ COMPANY WALLETS t=5232 vs b: co1 3101430/20000000 vs 3168095/20000000, co3 125633/30000000 vs 25633/30000000
+[ls-a] $$ COMPANY WALLETS t=5280 vs b: co1 3137835/20000000 vs 3221166/20000000, co3 -402223/30000000 vs -527223/30000000
+[ls-a] $$ COMPANY WALLETS t=5328 vs b: co1 3126851/20000000 vs 3226848/20000000, co3 -402223/30000000 vs -552223/30000000
+[ls-a] $$ COMPANY WALLETS t=5376 vs b: co1 3545267/20000000 vs 3661930/20000000, co3 586889/30000000 vs 411889/30000000
+[ls-a] $$ COMPANY WALLETS t=5424 vs b: co1 2948830/20000000 vs 3082159/20000000, co3 25044/30000000 vs -174956/30000000
+[ls-a] $$ COMPANY WALLETS t=5472 vs b: co1 2966451/20000000 vs 3099780/20000000, co3 -561803/30000000 vs -761803/30000000
+[ls-a] $$ COMPANY WALLETS t=5520 vs b: co1 3196973/20000000 vs 3346968/20000000, co3 -1148650/30000000 vs -1373650/30000000
+[ls-a] $$ COMPANY WALLETS t=5568 vs b: co1 2305580/20000000 vs 2472241/20000000, co3 2910113/30000000 vs 2660113/30000000
+[ls-a] $$ COMPANY WALLETS t=5616 vs b: co1 1944820/20000000 vs 2128147/20000000, co3 2353892/30000000 vs 2078892/30000000
+[ls-a] $$ COMPANY WALLETS t=5664 vs b: co1 2349489/20000000 vs 2549482/20000000, co3 1767045/30000000 vs 1467045/30000000
+[ls-a] $$ COMPANY WALLETS t=5712 vs b: co1 2384801/20000000 vs 2584794/20000000, co3 1180198/30000000 vs 880198/30000000
+[ls-a] $$ COMPANY WALLETS t=5760 vs b: co1 2147612/20000000 vs 2364271/20000000, co3 2202918/30000000 vs 1877918/30000000
+[ls-a] $$ COMPANY WALLETS t=5808 vs b: co1 3138333/20000000 vs 3371658/20000000, co3 2202918/30000000 vs 1852918/30000000
+[ls-a] $$ COMPANY WALLETS t=5856 vs b: co1 1626441/23000000 vs 1878932/23000000, co3 1621798/30000000 vs 1246798/30000000
+[ls-a] $$ COMPANY WALLETS t=5904 vs b: co1 1349708/23000000 vs 1602199/23000000, co3 1034951/30000000 vs 659951/30000000
+[ls-a] $$ COMPANY WALLETS t=5952 vs b: co1 2659371/23000000 vs 2931028/23000000, co3 4249711/30000000 vs 3849711/30000000
+[ls-a] $$ COMPANY WALLETS t=6000 vs b: co1 2379696/23000000 vs 2670519/23000000, co3 3671455/30000000 vs 3246455/30000000
+[ls-a] $$ COMPANY WALLETS t=6048 vs b: co1 2360530/23000000 vs 2670519/23000000, co3 3671455/30000000 vs 3221455/30000000
+[ls-a] $$ COMPANY WALLETS t=6096 vs b: co1 478918/25000000 vs 809740/25000000, co3 3084608/30000000 vs 2609608/30000000
+[ls-a] $$ COMPANY WALLETS t=6144 vs b: co1 142201/25000000 vs 473023/25000000, co3 3866476/30000000 vs 3391476/30000000
+[ls-a] $$ COMPANY WALLETS t=6192 vs b: co1 635034/25000000 vs 986689/25000000, co3 3292390/30000000 vs 2792390/30000000
+[ls-a] $$ COMPANY WALLETS t=6240 vs b: co1 545812/25000000 vs 918300/25000000, co3 8381068/30000000 vs 7856068/30000000
+[ls-a] $$ COMPANY WALLETS t=6288 vs b: co1 539185/25000000 vs 932506/25000000, co3 3381068/25000000 vs 1331068/23500000
+[ls-a] $$ COMPANY WALLETS t=6336 vs b: co1 1038321/25000000 vs 1452475/25000000, co3 4221875/23000000 vs 3652709/23000000
+[ls-a] $$ COMPANY WALLETS t=6384 vs b: co1 699336/25000000 vs 1113490/25000000, co3 4782450/23000000 vs 4213284/23000000
+[ls-a] $$ COMPANY WALLETS t=6432 vs b: co1 1035904/25000000 vs 1470891/25000000, co3 716367/19500000 vs 128035/19500000
+
+### 5. Five clone trucks bought for line a:165 'Ziegel Reigate' (= line 179428), lines 8360-8460
+[ls-a] VBUY: depot 180761 at -2433.6,15021.6 (depot/road_depot_era_a.con), 1 part(s): vehicle/truck/dmg_cannstatt_v2.mdl~10~0.9490,0.5216,0.0941~1
+[ls-a] VBUY: a clone -- the new vehicle joins line a:165
+[ls-a] SCHED VBUY seq=509 at=8230.4000 (now=8229.6000)
+[ls-a] VBUY: STRICT -- cancelled locally, shipped at once; every instance creates it at the stamp (key binds on replay)
+[ls-a] SCHED VCOLOR seq=510 at=8233.4000 (now=8229.6000)
+[ls-a] VBUY: depot 180761 at -2433.6,15021.6 (depot/road_depot_era_a.con), 1 part(s): vehicle/truck/dmg_cannstatt_v2.mdl~10~0.9490,0.5216,0.0941~1
+[ls-a] VBUY: a clone -- the new vehicle joins line a:165
+[ls-a] SCHED VBUY seq=511 at=8230.4000 (now=8229.6000)
+[ls-a] VBUY: STRICT -- cancelled locally, shipped at once; every instance creates it at the stamp (key binds on replay)
+[ls-a] SCHED VCOLOR seq=512 at=8233.4000 (now=8229.6000)
+[ls-a] VBUY: depot 180761 at -2433.6,15021.6 (depot/road_depot_era_a.con), 1 part(s): vehicle/truck/dmg_cannstatt_v2.mdl~10~0.9490,0.5216,0.0941~1
+[ls-a] VBUY: a clone -- the new vehicle joins line a:165
+[ls-a] SCHED VBUY seq=513 at=8230.4000 (now=8229.6000)
+[ls-a] VBUY: STRICT -- cancelled locally, shipped at once; every instance creates it at the stamp (key binds on replay)
+[ls-a] SCHED VCOLOR seq=514 at=8233.4000 (now=8229.6000)
+[ls-a] VBUY: depot 180761 at -2433.6,15021.6 (depot/road_depot_era_a.con), 1 part(s): vehicle/truck/dmg_cannstatt_v2.mdl~10~0.9490,0.5216,0.0941~1
+[ls-a] VBUY: a clone -- the new vehicle joins line a:165
+[ls-a] SCHED VBUY seq=515 at=8230.4000 (now=8229.6000)
+[ls-a] VBUY: STRICT -- cancelled locally, shipped at once; every instance creates it at the stamp (key binds on replay)
+[ls-a] SCHED VCOLOR seq=516 at=8233.4000 (now=8229.6000)
+[ls-a] VBUY: depot 180761 at -2433.6,15021.6 (depot/road_depot_era_a.con), 1 part(s): vehicle/truck/dmg_cannstatt_v2.mdl~10~0.9490,0.5216,0.0941~1
+[ls-a] VBUY: a clone -- the new vehicle joins line a:165
+[ls-a] SCHED VBUY seq=517 at=8230.4000 (now=8229.6000)
+[ls-a] VBUY: STRICT -- cancelled locally, shipped at once; every instance creates it at the stamp (key binds on replay)
+[ls-a] SCHED VCOLOR seq=518 at=8233.4000 (now=8229.6000)
+[ls-a] inject: unparsed line: UYLINE 179428
+[ls-a] APPLY VBUY seq=509 origin=a at=8230.4 now=8230.4 lag=0.0 step=41152 late=0 target=41152
+[ls-a] VBUY seq=509: STRICT -- originator replaying buy at stamp (local was cancelled)
+[ls-a] EXEC VBUY seq=509 origin=a at=8230.4 construction=180664 depot=180761 parts=1 success=true step=41152 +0 ticks
+[ls-a] VBUY seq=509: a clone -- a:509 joins line a:165 at step 41162
+[ls-a] APPLY VBUY seq=511 origin=a at=8230.4 now=8230.6 lag=0.2 step=41153 late=1 target=41153
+[ls-a] VBUY seq=511: STRICT -- originator replaying buy at stamp (local was cancelled)
+[ls-a] EXEC VBUY seq=511 origin=a at=8230.4 construction=180664 depot=180761 parts=1 success=true step=41153 +0 ticks
+[ls-a] VBUY seq=511: a clone -- a:511 joins line a:165 at step 41162
+[ls-a] APPLY VBUY seq=513 origin=a at=8230.4 now=8230.8 lag=0.4 step=41154 late=2 target=41154
+[ls-a] VBUY seq=513: STRICT -- originator replaying buy at stamp (local was cancelled)
+[ls-a] EXEC VBUY seq=513 origin=a at=8230.4 construction=180664 depot=180761 parts=1 success=true step=41154 +0 ticks
+[ls-a] VBUY seq=513: a clone -- a:513 joins line a:165 at step 41162
+[ls-a] APPLY VBUY seq=515 origin=a at=8230.4 now=8231.0 lag=0.6 step=41155 late=3 target=41155
+[ls-a] VBUY seq=515: STRICT -- originator replaying buy at stamp (local was cancelled)
+[ls-a] EXEC VBUY seq=515 origin=a at=8230.4 construction=180664 depot=180761 parts=1 success=true step=41155 +0 ticks
+[ls-a] VBUY seq=515: a clone -- a:515 joins line a:165 at step 41162
+[ls-a] APPLY VBUY seq=517 origin=a at=8230.4 now=8231.2 lag=0.8 step=41156 late=4 target=41156
+[ls-a] VBUY seq=517: STRICT -- originator replaying buy at stamp (local was cancelled)
+[ls-a] EXEC VBUY seq=517 origin=a at=8230.4 construction=180664 depot=180761 parts=1 success=true step=41156 +0 ticks
+[ls-a] VBUY seq=517: a clone -- a:517 joins line a:165 at step 41162
+[ls-a] EXEC VCOLOR seq=510 veh a:509 -> 88922 rgb=0.95,0.52,0.09 success=true
+[ls-a] EXEC VCOLOR seq=512 veh a:511 -> 183726 rgb=0.95,0.52,0.09 success=true
+[ls-a] EXEC VCOLOR seq=514 veh a:513 -> 186199 rgb=0.95,0.52,0.09 success=true
+[ls-a] EXEC VCOLOR seq=516 veh a:515 -> 93045 rgb=0.95,0.52,0.09 success=true
+[ls-a] EXEC VCOLOR seq=518 veh a:517 -> 189652 rgb=0.95,0.52,0.09 success=true
+[ls-a] APPLY VLINE seq=509.5 origin=a at=8230.4 now=8234.0 lag=3.6 step=41170 late=18 target=41170
+[ls-a] VLINE seq=509.5: STRICT -- originator replaying at stamp (local was cancelled)
+[ls-a] EXEC VLINE seq=509.5 origin=a at=8230.4 setLine a:509 line=a:165 stop=0 requestedStop=-1 success=true step=41170 +0 ticks
+[ls-a] APPLY VLINE seq=511.5 origin=a at=8230.4 now=8234.0 lag=3.6 step=41170 late=18 target=41170
+[ls-a] VLINE seq=511.5: STRICT -- originator replaying at stamp (local was cancelled)
+[ls-a] EXEC VLINE seq=511.5 origin=a at=8230.4 setLine a:511 line=a:165 stop=0 requestedStop=-1 success=true step=41170 +0 ticks
+[ls-a] APPLY VLINE seq=513.5 origin=a at=8230.4 now=8234.0 lag=3.6 step=41170 late=18 target=41170
+[ls-a] VLINE seq=513.5: STRICT -- originator replaying at stamp (local was cancelled)
+
+### 6. Vehicle-position comparison: onset of drift
+[ls-a] VPOS t=8208 vs b @8208.0: n=36/36 mean=0.00 m max=0.00 m over1m=0 over10m=0 | trend over 60 samples: 0.00 -> 0.00 m (flat)
+[ls-a] VPOS t=8280 vs b @8280.0: n=41/41 mean=0.00 m max=0.00 m over1m=0 over10m=0 | trend over 60 samples: 0.00 -> 0.00 m (flat)
+[ls-a] VPOS t=8352 vs b @8352.0: n=41/41 mean=0.00 m max=0.00 m over1m=0 over10m=0 | trend over 60 samples: 0.00 -> 0.00 m (flat)
+[ls-a] VPOS t=8424 vs b @8424.0: n=41/41 mean=0.00 m max=0.00 m over1m=0 over10m=0 | trend over 60 samples: 0.00 -> 0.00 m (flat)
+[ls-a] VPOS t=8496 vs b @8496.0: n=41/41 mean=0.02 m max=0.61 m over1m=0 over10m=0 | trend over 60 samples: 0.00 -> 0.00 m (flat)
+[ls-a] VPOS t=8568 vs b: drift #1 a:300 (same key) line 178206 'Ziegel East Ham': mine -13784.7,-625.5  b's -13784.6,-623.3  off by 2.2 m
+[ls-a] VPOS t=8568 vs b @8568.0: n=42/42 mean=0.06 m max=2.20 m over1m=1 over10m=0 | trend over 60 samples: 0.00 -> 0.00 m (flat)
+[ls-a] VPOS t=8640 vs b: drift #1 a:201 (same key) line 179428 'Ziegel Reigate': mine -845.8,15357.9  b's -851.5,15358.2  off by 5.7 m
+[ls-a] VPOS t=8640 vs b @8640.0: n=42/42 mean=0.18 m max=5.71 m over1m=1 over10m=0 | trend over 60 samples: 0.00 -> 0.01 m (flat)
+[ls-a] VPOS t=8712 vs b: drift #1 a:509 (same key) line 179428 'Ziegel Reigate': mine -608.1,15346.8  b's -617.1,15347.2  off by 9.0 m
+[ls-a] VPOS t=8712 vs b: drift #2 a:203 (same key) line 179428 'Ziegel Reigate': mine -604.0,15255.0  b's -596.8,15254.6  off by 7.2 m
+[ls-a] VPOS t=8712 vs b: drift #3 a:201 (same key) line 179428 'Ziegel Reigate': mine -1260.3,15226.4  b's -1265.4,15224.3  off by 5.5 m
+[ls-a] VPOS t=8712 vs b @8712.0: n=42/42 mean=0.77 m max=9.01 m over1m=7 over10m=0 | trend over 60 samples: 0.00 -> 0.03 m (flat)
+[ls-a] VPOS t=8784 vs b: drift #1 a:509 (same key) line 179428 'Ziegel Reigate': mine -1060.4,15361.6  b's -1077.4,15358.0  off by 17.4 m
+[ls-a] VPOS t=8784 vs b: drift #2 a:201 (same key) line 179428 'Ziegel Reigate': mine -1721.8,15099.7  b's -1727.4,15100.4  off by 5.6 m
+[ls-a] VPOS t=8784 vs b: drift #3 a:195 (same key) line 179428 'Ziegel Reigate': mine -470.6,15249.0  b's -465.4,15250.9  off by 5.5 m
+[ls-a] VPOS t=8784 vs b @8784.0: n=42/42 mean=1.02 m max=17.38 m over1m=7 over10m=1 | trend over 60 samples: 0.00 -> 0.07 m (flat)
+[ls-a] VPOS t=8856 vs b: drift #1 a:203 (same key) line 179428 'Ziegel Reigate': mine -983.4,15363.2  b's -1004.3,15363.4  off by 20.9 m
+[ls-a] VPOS t=8856 vs b: drift #2 a:195 (same key) line 179428 'Ziegel Reigate': mine -834.8,15357.4  b's -854.4,15358.3  off by 19.6 m
+[ls-a] VPOS t=8856 vs b: drift #3 a:509 (same key) line 179428 'Ziegel Reigate': mine -1490.2,15135.4  b's -1504.9,15126.4  off by 17.2 m
+[ls-a] VPOS t=8856 vs b @8856.0: n=42/42 mean=2.06 m max=20.90 m over1m=9 over10m=4 | trend over 60 samples: 0.00 -> 0.14 m (flat)
+[ls-a] VPOS t=8928 vs b: drift #1 a:203 (same key) line 179428 'Ziegel Reigate': mine -1415.7,15185.6  b's -1439.8,15175.7  off by 26.1 m
+[ls-a] VPOS t=8928 vs b: drift #2 a:195 (same key) line 179428 'Ziegel Reigate': mine -1250.0,15230.7  b's -1268.3,15223.1  off by 19.8 m
+[ls-a] VPOS t=8928 vs b: drift #3 a:509 (same key) line 179428 'Ziegel Reigate': mine -1974.9,15101.6  b's -1992.2,15101.5  off by 17.3 m
+[ls-a] VPOS t=8928 vs b @8928.0: n=42/42 mean=3.03 m max=26.05 m over1m=14 over10m=5 | trend over 60 samples: 0.00 -> 0.24 m (GROWING)
+[ls-a] VPOS t=9000 vs b: drift #1 a:203 (same key) line 179428 'Ziegel Reigate': mine -1884.1,15101.6  b's -1910.3,15101.6  off by 26.2 m
+[ls-a] VPOS t=9000 vs b: drift #2 a:195 (same key) line 179428 'Ziegel Reigate': mine -1710.7,15097.9  b's -1730.4,15100.7  off by 19.9 m
+[ls-a] VPOS t=9000 vs b: drift #3 a:199 (same key) line 179428 'Ziegel Reigate': mine -1541.7,15109.8  b's -1550.5,15106.2  off by 9.5 m
+[ls-a] VPOS t=9000 vs b @9000.0: n=42/42 mean=2.38 m max=26.20 m over1m=13 over10m=2 | trend over 60 samples: 0.00 -> 0.32 m (GROWING)
+[ls-a] VPOS t=9072 vs b: drift #1 a:195 (same key) line 179428 'Ziegel Reigate': mine -2166.5,14979.1  b's -2184.7,14971.1  off by 19.9 m
+[ls-a] VPOS t=9072 vs b: drift #2 a:179 (same key) line 179428 'Ziegel Reigate': mine -607.4,15346.7  b's -596.3,15346.2  off by 11.1 m
+[ls-a] VPOS t=9072 vs b: drift #3 a:300 (same key) line 178206 'Ziegel East Ham': mine -13644.4,-388.8  b's -13636.8,-380.9  off by 11.0 m
+[ls-a] VPOS t=9072 vs b @9072.0: n=42/42 mean=2.64 m max=19.88 m over1m=14 over10m=4 | trend over 60 samples: 0.00 -> 0.41 m (GROWING)
+[ls-a] VPOS t=9144 vs b: drift #1 a:181 (same key) line 179428 'Ziegel Reigate': mine -659.2,15349.2  b's -675.0,15349.9  off by 15.8 m
+[ls-a] VPOS t=9144 vs b: drift #2 a:296 (same key) line 178206 'Ziegel East Ham': mine -13884.7,-840.2  b's -13884.1,-825.0  off by 15.2 m
+[ls-a] VPOS t=9144 vs b: drift #3 a:294 (same key) line 178206 'Ziegel East Ham': mine -13884.7,-840.2  b's -13884.1,-825.0  off by 15.2 m
+[ls-a] VPOS t=9144 vs b @9144.0: n=42/42 mean=4.09 m max=15.82 m over1m=21 over10m=8 | trend over 60 samples: 0.00 -> 0.54 m (GROWING)
+[ls-a] VPOS t=9216 vs b: drift #1 a:197 (same key) line 179428 'Ziegel Reigate': mine -711.3,15351.6  b's -653.2,15348.9  off by 58.2 m
+[ls-a] VPOS t=9216 vs b: drift #2 a:296 (same key) line 178206 'Ziegel East Ham': mine -13717.7,-602.6  b's -13738.4,-601.7  off by 20.7 m
+[ls-a] VPOS t=9216 vs b: drift #3 a:294 (same key) line 178206 'Ziegel East Ham': mine -13717.7,-602.6  b's -13738.4,-601.7  off by 20.7 m
+[ls-a] VPOS t=9216 vs b @9216.0: n=42/42 mean=6.33 m max=58.16 m over1m=25 over10m=10 | trend over 60 samples: 0.00 -> 0.75 m (GROWING)
+[ls-a] VPOS t=9288 vs b: drift #1 a:197 (same key) line 179428 'Ziegel Reigate': mine -1150.5,15303.2  b's -1109.5,15342.8  off by 57.0 m
+[ls-a] VPOS t=9288 vs b: drift #2 a:517 (same key) line 179428 'Ziegel Reigate': mine -491.0,15341.3  b's -511.8,15342.2  off by 20.8 m
+[ls-a] VPOS t=9288 vs b: drift #3 a:296 (same key) line 178206 'Ziegel East Ham': mine -13499.7,-242.7  b's -13514.0,-257.0  off by 20.2 m
+[ls-a] VPOS t=9288 vs b @9288.0: n=42/42 mean=7.11 m max=57.00 m over1m=24 over10m=12 | trend over 60 samples: 0.00 -> 0.99 m (GROWING)
+[ls-a] VPOS t=9360 vs b: drift #1 a:197 (same key) line 179428 'Ziegel Reigate': mine -1590.4,15089.7  b's -1537.8,15111.5  off by 56.9 m
+[ls-a] VPOS t=9360 vs b: drift #2 a:517 (same key) line 179428 'Ziegel Reigate': mine -958.6,15362.6  b's -979.0,15363.1  off by 20.4 m
+[ls-a] VPOS t=9360 vs b: drift #3 b:199 (same key) line 183254 'Stein Osnabrück': mine 1228.4,217.4  b's 1209.8,217.4  off by 18.6 m
+[ls-a] VPOS t=9360 vs b @9360.0: n=42/42 mean=7.03 m max=56.94 m over1m=24 over10m=14 | trend over 60 samples: 0.00 -> 1.22 m (GROWING)
+[ls-a] VPOS t=9432 vs b: drift #1 a:197 (same key) line 179428 'Ziegel Reigate': mine -2071.9,15059.5  b's -2027.2,15093.9  off by 56.4 m
+[ls-a] VPOS t=9432 vs b: drift #2 b:268 (same key) line 183254 'Stein Osnabrück': mine 1485.3,87.8  b's 1459.6,83.3  off by 26.1 m
+[ls-a] VPOS t=9432 vs b: drift #3 a:517 (same key) line 179428 'Ziegel Reigate': mine -1385.0,15188.9  b's -1410.4,15186.8  off by 25.5 m
+[ls-a] VPOS t=9432 vs b @9432.0: n=50/50 mean=7.32 m max=56.40 m over1m=31 over10m=13 | trend over 60 samples: 0.00 -> 1.47 m (GROWING)
+[ls-a] VPOS t=9504 vs b: drift #1 a:197 (same key) line 179428 'Ziegel Reigate': mine -2250.2,14965.1  b's -2273.5,14986.4  off by 31.6 m
+[ls-a] VPOS t=9504 vs b: drift #2 a:203 (same key) line 179428 'Ziegel Reigate': mine -812.0,15356.3  b's -784.3,15355.0  off by 27.7 m
+[ls-a] VPOS t=9504 vs b: drift #3 a:517 (same key) line 179428 'Ziegel Reigate': mine -1853.3,15101.6  b's -1878.6,15101.6  off by 25.3 m
+[ls-a] VPOS t=9504 vs b @9504.0: n=50/50 mean=7.55 m max=31.57 m over1m=33 over10m=15 | trend over 60 samples: 0.00 -> 1.72 m (GROWING)
+[ls-a] VPOS t=9576 vs b: drift #1 b:268 (same key) line 183254 'Stein Osnabrück': mine 1482.8,157.8  b's 1583.0,-7.1  off by 193.0 m
+[ls-a] VPOS t=9576 vs b: drift #2 b:265 (same key) line 183254 'Stein Osnabrück': mine 1551.5,-19.2  b's 1483.1,138.5  off by 171.9 m
+[ls-a] VPOS t=9576 vs b: drift #3 a:197 (same key) line 179428 'Ziegel Reigate': mine -1802.7,15098.6  b's -1859.5,15098.6  off by 56.8 m
+[ls-a] !! DESYNC (vehicle drift) t=8784 vs b: max=17.38 m mean=1.02 m (> 10 m) -- total 1
+[ls-a] !! DESYNC (vehicle drift) t=8856 vs b: max=20.90 m mean=2.06 m (> 10 m) -- total 2
+[ls-a] !! DESYNC (vehicle drift) t=8928 vs b: max=26.05 m mean=3.03 m (> 10 m) -- total 3
+
+### 7. First hash mismatch (t=9648) and first DESYNC verdict (t=9792), with lanes
+[ls-a] EXEC_DELAY auto: 1.2 -> 1.0 (worst peer b: round trip 254+-51 ms, one way 228 ms at 1.80 units/s)
+[ls-a] $$ COMPANY WALLETS t=9648 vs b: co1 1170104/30000000 vs 3204305/30000000, co3 5287432/0 vs 3641528/0
+[ls-a] $$ PEOPLE t=9648 vs b: 2812 vs 2750 (gap +62, was -46)
+[ls-a] ~~ LAG t=9648 vs b (mismatch 1/3, waiting for convergence)
+[ls-a]    mine v50,c115:1732929618-1215266543,e9623:0900805127-1775521400,z:1142698104-1025497672,p50@9648.0:0845819219-0237429052,r13:1660694917-0275485890/1631500291-1722143419,m:-,l:-,t:5236,n:2812,k:1=1170104/30000000;3=5287432/0
+[ls-a]    peer v50,c115:1732929618-1215266543,e9622:0720319499-0811004218,z:0416397970-1189257066,p50@9648.0:1343451796-1879763620,r13:1660694917-0275485890/1631500291-1722143419,m:-,l:-,t:5240,n:2750,k:1=3204305/30000000;3=3641528/0
+[ls-a]    -> e DIFFERS: e9623:0900805127-1775521400 vs e9622:0720319499-0811004218
+[ls-a]    -> z DIFFERS: z:1142698104-1025497672 vs z:0416397970-1189257066
+[ls-a]    -> p DIFFERS at sim time 9648.0: p50@9648.0:0845819219-0237429052 vs p50@9648.0:1343451796-1879763620
+[ls-a]    -> t DIFFERS: t:5236 vs t:5240
+[ls-a]    -> n DIFFERS: n:2812 vs n:2750
+[ls-a]    -> k DIFFERS: k:1=1170104/30000000;3=5287432/0 vs k:1=3204305/30000000;3=3641528/0
+[ls-a] VPOS t=9648 vs b: drift #1 b:268 (same key) line 183254 'Stein Osnabrück': mine 1028.7,220.4  b's 1578.0,1.1  off by 591.5 m
+[ls-a] VPOS t=9648 vs b: drift #2 b:265 (same key) line 183254 'Stein Osnabrück': mine 1247.9,220.4  b's 1049.5,220.4  off by 198.4 m
+[ls-a] VPOS t=9648 vs b: drift #3 b:263 (same key) line 183254 'Stein Osnabrück': mine 1461.5,190.7  b's 1267.4,220.4  off by 196.4 m
+[ls-a] VPOS t=9648 vs b @9648.0: n=50/50 mean=31.64 m max=591.46 m over1m=30 over10m=19 | trend over 60 samples: 0.00 -> 3.32 m (GROWING)
+[ls-a] $$ COMPANY WALLETS t=9792 vs b: co1 1179589/30000000 vs 3477704/30000000, co3 12252340/0 vs 10378305/0
+[ls-a] $$ PEOPLE t=9792 vs b: 2752 vs 2791 (gap -39, was 86)
+[ls-a] !! DESYNC t=9792 mine=1601770678-1675437399 peer b=0439411535-1098074014 (total 16)
+[ls-a]    mine v50,c122:0748961873-0504828866,e9632:0416123220-1077004804,z:0981903646-0128850309,p50@9792.0:1549118658-0488477732,r13:1660694917-0275485890/1631500291-1722143419,m:-,l:-,t:5238,n:2752,k:1=1179589/30000000;3=12252340/0
+[ls-a]    peer v50,c122:0748961873-0504828866,e9631:0806238097-0269395969,z:0144958403-1809059154,p50@9792.0:0128897910-2134068517,r13:1660694917-0275485890/1631500291-1722143419,m:-,l:-,t:5241,n:2791,k:1=3477704/30000000;3=10378305/0
+[ls-a]    -> e DIFFERS: e9632:0416123220-1077004804 vs e9631:0806238097-0269395969
+[ls-a]    -> z DIFFERS: z:0981903646-0128850309 vs z:0144958403-1809059154
+[ls-a]    -> p DIFFERS at sim time 9792.0: p50@9792.0:1549118658-0488477732 vs p50@9792.0:0128897910-2134068517
+[ls-a]    -> t DIFFERS: t:5238 vs t:5241
+[ls-a]    -> n DIFFERS: n:2752 vs n:2791
+[ls-a]    -> k DIFFERS: k:1=1179589/30000000;3=12252340/0 vs k:1=3477704/30000000;3=10378305/0
+[ls-a] VPOS t=9792 vs b: drift #1 b:268 (same key) line 183254 'Stein Osnabrück': mine 278.8,370.3  b's 1138.8,220.4  off by 873.0 m
+[ls-a] VPOS t=9792 vs b: drift #2 b:274 (same key) line 183254 'Stein Osnabrück': mine 1118.8,220.4  b's 922.7,223.3  off by 196.1 m
+
+### 8. Commands applied between the last SYNC (t=9576) and t=9648 (b's track builds)
+[ls-a] EXEC ROADP seq=294 origin=b at=9587.2 pts=6 edges=5 removed=0 (shipped rm=0) trackType=17 success=true
+[ls-a] EXEC ROADP seq=295 origin=b at=9603.6 pts=11 edges=10 removed=0 (shipped rm=0) trackType=17 success=true
+[ls-a] EXEC ROADP seq=296 origin=b at=9613.4 pts=15 edges=14 removed=0 (shipped rm=0) trackType=17 success=true
+[ls-a] EXEC ROADP seq=297 origin=b at=9621.4 pts=3 edges=2 removed=0 (shipped rm=0) trackType=17 success=true
+[ls-a] XING: split TRACK edge 191617 at u=0.59 -> node -1 (-71.7,-10064.9) [vertex 1 (originator's split)]
+[ls-a] XING: split TRACK edge 191714 at u=0.21 -> node -2 (-87.8,-9967.9) [vertex 2 (originator's split)]
+[ls-a] EXEC ROADP seq=298 origin=b at=9634.2 pts=2 edges=5 removed=2 (shipped rm=0) trackType=17 success=true
+[ls-a] XING: split TRACK edge 191760 at u=0.59 -> node -1 (-82.8,-9967.4) [vertex 1 (originator's split)]
+[ls-a] XING: split TRACK edge 191756 at u=0.50 -> node -2 (-79.6,-10016.4) [vertex 2 (originator's split)]
+[ls-a] XING: split TRACK edge 191758 at u=0.41 -> node -3 (-76.7,-10065.4) [vertex 3 (originator's split)]
+[ls-a] EXEC ROADP seq=299 origin=b at=9641.8 pts=3 edges=8 removed=3 (shipped rm=0) trackType=17 success=true
+
+### 9. Network health: every LATE / HOLD / NACK line of the session
+[ls-a] HOLD: b's command seq=268 (stamp unknown) has not arrived -- holding this game until it does (at most 55 ticks)
+[ls-a] NACK b seq=268 (holding for it)
+[ls-a] HOLD: released after 1 tick(s) -- b seq=268 arrived
+[ls-a] !! LATE TERRAIN seq=349 at=10303 but now=10304 (1 so far) -- applied out of step; the worlds agree on the build, not on when
+[ls-a] !! LATE ROADP seq=623 at=14867 but now=14868 (2 so far) -- applied out of step; the worlds agree on the build, not on when
+[ls-a] !! LATE ROADP seq=624 at=14867 but now=14868 (3 so far) -- applied out of step; the worlds agree on the build, not on when
+
+### 10. Native order patch status on the host -- tpf2_slice.log
+[hotjoinorder] installed: destination candidates, departures, walk arrivals, the idle list and the capacity-change maps are read in entity-id order, freed ids join the free list sorted, every ECS node list is in entity order at each sim step, the vehicles at a stop and the unload queues are in id order (rva=927df6, a7c9fd, a59928, a867ce, 21234de, 23de385, 23e1850, a820f4, a85aa5)
+[hotjoinorder] alive: freed-ids calls=1 reordered=0 refused=0 faults=0 last=0
+[hotjoinorder] step: engine 000002AF7BC35850 has 63 families, 28 node lists (largest 17092), 0 not understood; 23 lists put in entity order (60136 nodes moved) in 2556 us
+[hotjoinorder] alive: step calls=1 with-reorders=1 lists=23 moved=60136 avg=2556 us max=2556 us refused=0 faults=0
+
+### 11. Counts
+DESYNC total: 177  (vehicle drift 94, town 4, hash 79)
+SYNC: 91  LATE: 3  GAVE UP: 0

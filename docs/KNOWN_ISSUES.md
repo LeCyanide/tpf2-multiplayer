@@ -6,6 +6,15 @@ something here is fixed, the release note says so and the entry goes.
 
 ## Lockstep and pacing
 
+- **A live join can leave the host and the joiner on diverging worlds** (playtest of 2026-11-30,
+  0.7.1.100). The host kept its world, the joiner loaded the hot-join save, and wallets, people,
+  vehicles and towns split within a few hundred game units with no late or lost command.
+  Analysis, evidence and next steps:
+  [investigations/2026-11-30-live-join-desync](investigations/2026-11-30-live-join-desync/README.md).
+- **The inject file's tail is re-read on Windows** *(from the code and the logs, 2026-12-04)*:
+  `CM.readFrom` opens it in text mode, so the offset loses one byte per `\r\n` line and a burst's
+  last line can be processed twice. Same document, section 5.
+
 - **The leader role does not move** *(from the code)*. Only the current leader reads the lobby's
   leader letter, so an instance named leader later (a relay lobby after its first leader leaves,
   or one whose first leader is not letter `a`) never learns it, and no instance acts as the
