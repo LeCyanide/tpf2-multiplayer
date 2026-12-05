@@ -37,7 +37,16 @@ local function appendLine(path, line)
 end
 
 function CM.readFrom(path, offset)
-	local f = io.open(path, "r")
+	-- Binary, so the saved offset is a byte offset on Windows and on Linux.
+	-- io.open(..., "r") is text mode. The Windows CRT, including the Windows
+	-- build under Proton, turns each CRLF into LF on read, and the offset
+	-- below is advanced by #data -- that translated length, one byte short
+	-- per line. The next poll re-reads the tail of the burst (2026-11-30: a
+	-- 15-line burst replayed "UYLINE 179428" from "VBUYLINE 179428"). When
+	-- the line count reaches the last line's bytes plus its CRLF, that whole
+	-- line runs again. Callers split on [^\r\n]+, so a CR is not part of the
+	-- command. A read that does not end on LF is still left unconsumed, below.
+	local f = io.open(path, "rb")
 	if not f then return nil, offset end
 	local size = f:seek("end")
 	if offset < 0 or offset > size then f:seek("set", size); f:close(); return nil, size end
