@@ -97,7 +97,8 @@ What the timeline says:
 
 ## 5. Separate bug: the inject file's tail is re-read on Windows
 
-**Symptom:** `inject: unparsed line: <fragment>`, 10 times in this session. The fragments are tails
+**Symptom:** `inject: unparsed line: <fragment>`, 12 times in this session by Grok's recount of the full log (the
+first count of 10 came from `tools/desync_triage.py`, which prints only the first 10). The fragments are tails
 of lines already processed, for example `UYLINE 179428` (from `VBUYLINE 179428`) and
 `NE 183308 178206 0` (from `VLINE 183308 178206 0`). Each one follows a burst of several actions.
 
@@ -123,7 +124,14 @@ twice.
 The events file (`tpf2_events_<letter>.txt`, written by the bridge) uses `\n` only and is not
 affected.
 
-**Fix:** open with `"rb"` in `CM.readFrom`. The callers already split on `[^\r\n]+`, and the
+**Status (2026-12-07): fixed on dev** by [#4](https://github.com/LeCyanide/tpf2-multiplayer/pull/4),
+merge `054c538`. `CM.readFrom` now opens with `"rb"`. `tools/inject_crlf_offset_test.py` emulates
+Windows text mode: it passes with `"rb"` and fails 8 checks with `"r"`. It has not been run on a
+Windows CRT or in a game. By Grok's recount, none of the 12 fragments reached the full re-run threshold (closest:
+15 lines against 17 bytes, 20 against 23), and the first came at t=5137, after the split at t=4992,
+so this bug did not cause the desync.
+
+**Fix (as proposed):** open with `"rb"` in `CM.readFrom`. The callers already split on `[^\r\n]+`, and the
 backwards newline scan in `readFrom` still works with `\r\n`. Add a test that writes a CRLF file in
 two appends and checks that the second read returns exactly the second append. If a `tools/*_test.py`
 harness already loads `io.lua`, use it.
@@ -152,7 +160,8 @@ In order. Each step says what counts as done.
 
    The person-sim dump probe described there is the tool for that. This is the owner's call:
    live join was turned on deliberately ("get rid of the forced pausing", 2026-09-22).
-5. **Fix the inject re-read** (section 5). This is independent of everything above.
+5. ~~**Fix the inject re-read** (section 5).~~ Done on dev by #4 (2026-12-07); confirm in the next
+   playtest that no `inject: unparsed line` appears.
 6. **Optional diagnostics:** when a lane first differs, have both games log the differing items,
    not just the hashes: for `k`, every company's balance changes since the last stamp; for `n`,
    people per town. The first gap would then name its cause instead of needing both logs.

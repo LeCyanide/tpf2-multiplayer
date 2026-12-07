@@ -13,7 +13,10 @@ something here is fixed, the release note says so and the entry goes.
   [investigations/2026-11-30-live-join-desync](investigations/2026-11-30-live-join-desync/README.md).
 - **The inject file's tail is re-read on Windows** *(from the code and the logs, 2026-12-04)*:
   `CM.readFrom` opens it in text mode, so the offset loses one byte per `\r\n` line and a burst's
-  last line can be processed twice. Same document, section 5.
+  last line can be processed twice. Same document, section 5. **Fixed on dev** by
+  [#4](https://github.com/LeCyanide/tpf2-multiplayer/pull/4) (merge `054c538`, 2026-12-07): the file
+  is opened with `"rb"`, with `tools/inject_crlf_offset_test.py` as its test. Not yet checked on
+  Windows or in a game; the entry goes with the release that ships it.
 
 - **The leader role does not move** *(from the code)*. Only the current leader reads the lobby's
   leader letter, so an instance named leader later (a relay lobby after its first leader leaves,
