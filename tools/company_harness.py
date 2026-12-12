@@ -12,6 +12,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 MP = os.path.join(REPO, "mod", "mp_lockstep_1", "res", "scripts", "mp")
 SRC = open(os.path.join(MP, "companies.lua"), encoding="utf-8").read()
 SHARED = open(os.path.join(MP, "shared_infra.lua"), encoding="utf-8").read()
+FEES = open(os.path.join(MP, "station_fees.lua"), encoding="utf-8").read()
 GUI = open(os.path.join(MP, "companies_gui.lua"), encoding="utf-8").read()
 fails = []
 
@@ -121,6 +122,7 @@ game = { interface = {
 local function esc(s) return (tostring(s or ""):gsub("[^%w%-%._~]", function(c) return string.format("%%%02X", c:byte()) end)) end
 local function unesc(s) return (tostring(s or ""):gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)) end
 package.preload["mp.shared_infra"] = function() return assert(load(SHARED, "@shared_infra.lua"))() end
+package.preload["mp.station_fees"] = function() return assert(load(FEES, "@station_fees.lua"))() end
 local K = { INSTANCE = INSTANCE, BASE = BASE, IDENTITY_FILE = BASE .. "tpf2_instance.txt", JOURNAL_TRANSFER = 6, JOURNAL_LOAN = 0 }
 local CM = { ticks = 0, peerSeen = true, escName = esc, unescName = unesc, expectedDemolish = {},
              conKey = function(x, y) return string.format("%.1f/%.1f", x, y) end }
@@ -203,6 +205,7 @@ class Machine:
         with open(base + "mp_company_cfg.txt", "w") as f:
             f.write(f"{lobby_mode}\n{chip}\n")
         self.L = lupa.LuaRuntime(unpack_returned_tuples=True)
+        self.L.globals().FEES = FEES
         self.T = self.L.execute(HARNESS, SRC, SHARED, GUI, letter, base)
         self.letter = letter
 

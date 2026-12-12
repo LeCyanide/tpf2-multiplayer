@@ -182,6 +182,12 @@ who plays it and whether it is locked; yours is first. Click a company to select
   Nobody may be playing the company, and a locked one needs its password. When the company taking
   over already has a headquarters, the deleted company's is removed; otherwise it takes it over.
 - **Allow** / **Deny** decides whether its vehicles may stop at your stations.
+- **Station fee** (in SETTINGS, prototype): free, a share of the profit of lines that use your
+  stations (10%, 5-15%), or a share of your stations' maintenance (25%, 20-30%). Charged once per
+  minute of game time, when the game books maintenance. The COMPANIES tab shows what another company's stations charge, last month's
+  received / paid with the biggest lines and stations, and a note when one of your lines starts
+  using a charging station
+  ([SHARED_INFRA.md](SHARED_INFRA.md#station-usage-fees-prototype)).
 
 Every company starts the way the first one did: the first company has the new game's starting
 money, and every company founded later gets a loan of the same size (which it pays back like any

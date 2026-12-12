@@ -700,7 +700,7 @@ local function execute(c)
 	elseif c.op == "ASSETS" then CM.execAssets(c)
 	elseif c.op == "TOWNC" then CM.execTownCreate(c)
 	elseif c.op == "CMJOIN" or c.op == "CMLEAVE" or c.op == "CMNEW" or c.op == "CMSWITCH" or c.op == "CMDEL" or c.op == "CMPW"
-		or c.op == "CMNAME" or c.op == "CMOPEN" or c.op == "CMCOLOR" then CM.execCompanyCmd(c)
+		or c.op == "CMNAME" or c.op == "CMOPEN" or c.op == "CMCOLOR" or c.op == "CMFEE" or c.op == "CMFEEPAY" then CM.execCompanyCmd(c)
 	else log("unknown op: " .. tostring(c.op)) end
 end
 
@@ -994,6 +994,7 @@ function data()
 			if CM.autoSyncPump(CM.gameTime() or 0) then return end
 			CM.pollEvents()
 			pcall(CM.sampleSimRate)
+			pcall(CM.cmInterestTick)                                      -- companies: the other companies' loan interest, before any command can change a loan
 			if CM.cmRepairAt then pcall(CM.cmVehRecheck) end              -- companies: lines follow their vehicles after a switch
 			if CM.cmSwitchWanted then pcall(CM.cmLoadSwitchTick) end      -- companies: a switch waits for a world that answers
 			if CM.ticks % 60 == 0 or not K.INSTANCE then
@@ -1005,6 +1006,7 @@ function data()
 				pcall(CM.cmEnsure)
 				pcall(CM.cmJoinTick, CM.peerSeen and not CM.catchingUp2 and (CM.behindBy or 0) <= 2)
 				pcall(CM.cmLeaveTick)
+				if CM.feeTick then pcall(CM.feeTick) end                   -- companies: the leader settles station fees when a month ends
 				-- WORLD INTEGRITY, once per load: a road edge without its
 				-- TransportNetwork component is a half-built leftover of a failed
 				-- proposal (the 2026-09-09 rail crossing left two); the engine

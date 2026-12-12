@@ -925,7 +925,14 @@ function CM.execLine(c)
 		local function permitted(lineObj, groups)
 			if not CM.cmLineStopsPermitted then return true end
 			local okP, why = CM.cmLineStopsPermitted(c.company, groups)
-			if okP then return true end
+			if okP then
+				-- station fees (station_fees.lua): tell the line's own player what the
+				-- other companies' stations on it charge. Display only, this game only.
+				if c.origin == K.INSTANCE and CM.feeLineNotice then
+					pcall(CM.feeLineNotice, c.company, groups, c.key or (tostring(c.origin) .. ":" .. tostring(c.seq)))
+				end
+				return true
+			end
 			log(string.format("%s seq=%s origin=%s REFUSED on every instance: %s", c.op, tostring(c.seq), tostring(c.origin), tostring(why)))
 			if c.origin == K.INSTANCE and CM.cmNote then CM.cmNote("line not changed: " .. tostring(why)) end
 			return false

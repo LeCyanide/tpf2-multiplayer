@@ -44,8 +44,11 @@
 --   CMCOLOR  cid color paint       colour / vehicle paint (members only)
 --   CMPW     cid pw                set / clear the password (members only)
 --   CMOPEN   cid who on            who may stop at cid's stations (members only)
+--   CMFEE    cid model rate        what cid charges for its stations (members only; station_fees.lua)
+--   CMFEEPAY month params          the leader's settlement of one month's station fees (station_fees.lua)
 return function(CM, K, log)
 require("mp.shared_infra")(CM, K)
+require("mp.station_fees")(CM, K)
 
 CM.CM_CFG_FILE = K.BASE .. "mp_company_cfg.txt"
 CM.CM_MAX = 200                    -- company ids 1..200; also the palette size (style sheet !mpCo1..200)
@@ -617,6 +620,33 @@ function CM.cmSwapWallets(p1, p2)
 	CM.cmSetWallet(p2, b2, l2, b1, l1)
 	return true, b1, l1, b2, l2
 end
+-- LOAN INTEREST (2026-12-12). The engine books it for the human player only, so
+-- each game charged its own company and left the others' loans free: the wallets
+-- split by loan * 1% / 12 at every turn. Each game books the rest here. The turn
+-- is every 60.875 s of game time whatever the calendar does (measured: ACCOUNT
+-- journals of 2026-11-30, and 365 of 373 wallet steps in three sessions' logs).
+-- shortcut: a loan changed within a second or so before the turn can be read at
+-- its old value on one game; compute it at a stamp if `$$ COMPANY WALLETS` shows it.
+CM.CM_INTEREST_MS = 60875
+function CM.cmInterestTick()
+	local now, human = CM.gameTime(), CM.cmHuman()
+	if not now or not human then return end
+	local turn = math.floor(now * 1000 / CM.CM_INTEREST_MS)
+	local last = CM.cmInterestTurn
+	if last and turn > last and not CM.cmBooted then return end   -- who owns what is not known yet: charged once it is
+	CM.cmInterestTurn = turn
+	if not last or turn <= last or CM.cmMode ~= "companies" then return end
+	local scale = 1
+	pcall(function() scale = game.config.advancedOptions.loanInterestScale or 1 end)
+	for cid, pid in pairs(CM.cmCompanyPid) do
+		local _, loan = CM.cmWallet(pid)
+		if pid ~= human and loan and loan > 0 then
+			local due = math.floor(loan * scale / 1200) * (turn - last)
+			CM.cmBookJournal(pid, -due, K.JOURNAL_TRANSFER)
+			CM.cmLog(string.format("CM: interest co%d (pid %s) %d on a loan of %d", cid, tostring(pid), due, loan))
+		end
+	end
+end
 -- Transfer `cost` from company cid to us (refund local, charge the company).
 function CM.cmTransferCost(cid, cost, what)
 	if CM.cmMode ~= "companies" or not cid or cid == CM.cmMyCompany then return end
@@ -942,7 +972,7 @@ function CM.cmSaveState()
 	for cid, c in pairs(co.list) do
 		st.list[tostring(cid)] = { name = c.name, color = c.color, paint = c.paint and 1 or 0, pw = c.pw, pwv = c.pwv,
 		                           founder = c.founder, fname = c.fname, ord = c.ord,
-		                           open = (c.open ~= nil) and CM.cmOpenCode(cid) or nil }
+		                           open = (c.open ~= nil) and CM.cmOpenCode(cid) or nil, fee = c.fee }
 	end
 	for k, cid in pairs(co.members) do st.members[k] = cid end
 	for k, n in pairs(co.names) do st.names[k] = n end
@@ -952,6 +982,9 @@ function CM.cmSaveState()
 	if co.legacy then st.legacy = co.legacy end
 	if co.start then st.start = { l = co.start.l } end
 	st.reserved1 = CM.cmReserved1
+	st.feeMonth = co.feeLast   -- saves before 2026-12-12 have `feeLast`, a calendar month: not read, it would block every fee
+	-- last month's breakdown for the menu, as text (number-keyed tables do not survive the save)
+	if co.feeBook then st.feeBook = { month = co.feeBook.month, by = CM.feeEncodeBy(co.feeBook.by), det = co.feeBook.det } end
 	return st
 end
 function CM.cmLoadState(st)
@@ -1024,8 +1057,14 @@ function CM.cmApplySaved(sv)
 				pwv = tonumber(c.pwv) == 1 and 1 or 2,
 				founder = type(c.founder) == "string" and c.founder or nil,
 				fname = type(c.fname) == "string" and c.fname or nil, ord = tonumber(c.ord),
-				open = c.open ~= nil and CM.cmOpenFromCode(c.open) or nil }
+				open = c.open ~= nil and CM.cmOpenFromCode(c.open) or nil,
+				fee = (type(c.fee) == "string" and CM.feeParse(c.fee) ~= "free") and CM.feeCode(CM.feeParse(c.fee)) or nil }
 		end
+	end
+	co.feeLast = tonumber(sv.feeMonth)
+	if type(sv.feeBook) == "table" and tonumber(sv.feeBook.month) and CM.feeDecodeBy then
+		co.feeBook = { month = tonumber(sv.feeBook.month), by = CM.feeDecodeBy(sv.feeBook.by),
+			items = CM.feeDecodeItems(sv.feeBook.det), det = type(sv.feeBook.det) == "string" and sv.feeBook.det or nil }
 	end
 	for k, cid in pairs(sv.members or {}) do if co.list[tonumber(cid)] then co.members[k] = tonumber(cid) end end
 	for k, n in pairs(sv.names or {}) do if type(n) == "string" then co.names[k] = n end end
@@ -1558,6 +1597,9 @@ function CM.execCompanyCmd(c)
 	local o = c.origin
 	local co = CM.co
 	if c.op == "CMJOIN" then return CM.cmExecJoin(c, o) end
+	-- the leader's monthly settlement: a session command, not a player's (a dedicated
+	-- server's game leads without ever joining)
+	if c.op == "CMFEEPAY" then return CM.feeExecPay(c) end
 	if c.op == "CMLEAVE" then
 		local who = tostring(c.who or "")
 		if co.origin[who] then
@@ -1645,6 +1687,8 @@ function CM.execCompanyCmd(c)
 			it.open = (not all) and set or nil
 		end
 		CM.cmNote(string.format("%s's stations are now open to %s", CM.cmNameOf(cid), CM.cmOpenText(cid)))
+	elseif c.op == "CMFEE" then
+		CM.feeExecSet(c, cid, it, who)
 	end
 	pcall(CM.cmWritePerms)
 end
@@ -1674,7 +1718,7 @@ end
 -- hashed here; the clear text never leaves this game.
 --   CMNEW color paint name pw...   CMSWITCH cid pw...   CMDEL cid into pw...
 --   CMPW cid pw...                 CMNAME cid name...   CMCOLOR cid color paint
---   CMOPEN who on
+--   CMOPEN who on                  CMFEE model rate
 function CM.cmRequest(words)
 	local o = words[1]
 	CM.cmEnsure()
@@ -1709,6 +1753,10 @@ function CM.cmRequest(words)
 		if CM.cmMyCompany and (whom == "*" or tonumber(whom)) then
 			CM.scheduleLocal("CMOPEN", { cid = CM.cmMyCompany, who = whom, on = on })
 		end
+	elseif o == "CMFEE" then
+		local model, rate = CM.feeClamp(words[2], words[3])
+		if not model then CM.cmNote("station fee: no model '" .. tostring(words[2]) .. "'"); return end
+		if CM.cmMyCompany then CM.scheduleLocal("CMFEE", { cid = CM.cmMyCompany, model = model, rate = rate }) end
 	else
 		return
 	end
@@ -1732,6 +1780,7 @@ function CM.cmDashLines()
 			CM.escName(CM.cmNameOf(cid)), CM.escName(table.concat(CM.cmMemberNames(cid), ", ")),
 			table.concat(CM.cmPlayersOf(cid), ","), CM.cmOpenCode(cid))
 	end
+	for _, l in ipairs(CM.feeDashLines()) do out[#out + 1] = l end
 	return out
 end
 

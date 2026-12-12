@@ -23,6 +23,7 @@ MP = os.path.join(REPO, "mod", "mp_lockstep_1", "res", "scripts", "mp")
 GUI = open(os.path.join(MP, "companies_gui.lua"), encoding="utf-8").read()
 COMP = open(os.path.join(MP, "companies.lua"), encoding="utf-8").read()
 SHARED = open(os.path.join(MP, "shared_infra.lua"), encoding="utf-8").read()
+FEES = open(os.path.join(MP, "station_fees.lua"), encoding="utf-8").read()
 
 # a session to draw: Ada (a) plays Ada's company, Bob (b) Bob's, plus a locked "Vault"
 ROSTER = {"a": "Ada", "b": "Bob"}
@@ -78,6 +79,7 @@ game = {}
 local function esc(s) return (tostring(s or ""):gsub("[^%w%-%._~]", function(c) return string.format("%%%02X", c:byte()) end)) end
 local function unesc(s) return (tostring(s or ""):gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end)) end
 package.preload["mp.shared_infra"] = function() return assert(load(SHARED, "@shared_infra.lua"))() end
+package.preload["mp.station_fees"] = function() return assert(load(FEES, "@station_fees.lua"))() end
 local K = { INSTANCE = "a", BASE = BASE, IDENTITY_FILE = BASE .. "none" }
 local CM = { ticks = 0, escName = esc, unescName = unesc }
 assert(load(COMP, "@companies.lua"))()(CM, K, function() end)
@@ -139,6 +141,7 @@ return T
 '''
 
 L = lupa.LuaRuntime(unpack_returned_tuples=True)
+L.globals().FEES = FEES
 T = L.execute(FAKE_GUI, GUI, COMP, SHARED, A.dir.replace("\\", "/") + "/")
 T.refresh(DASH)
 rows = T.rows()
