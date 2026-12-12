@@ -992,6 +992,7 @@ function data()
 			if CM.autoSyncPump(CM.gameTime() or 0) then return end
 			CM.pollEvents()
 			pcall(CM.sampleSimRate)
+			pcall(CM.cmInterestTick)                                      -- companies: the other companies' loan interest, before any command can change a loan
 			if CM.cmRepairAt then pcall(CM.cmVehRecheck) end              -- companies: lines follow their vehicles after a switch
 			if CM.cmSwitchWanted then pcall(CM.cmLoadSwitchTick) end      -- companies: a switch waits for a world that answers
 			if CM.ticks % 60 == 0 or not K.INSTANCE then

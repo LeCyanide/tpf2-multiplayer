@@ -105,11 +105,14 @@ are computed from are read from the engine. Not yet tested with two players (M9)
 **Gameplay.** Each company picks one fee model for all its stations, in the
 COMPANIES tab's SETTINGS, next to Allow / Deny:
 
-| model | default | range (5% steps) | what a user company pays the owner, once per game month |
+| model | default | range (5% steps) | what a user company pays the owner, once per fee month |
 |---|---|---|---|
 | free | - | - | nothing (every older save, and the default) |
 | profit share | 10% | 5-15% | rate x the using line's profit over the month x the owner's share of that line's stops. A line that lost money pays nothing. |
 | maintenance share | 25% | 20-30% | rate x the station's maintenance over the month x the user's share of all line stops at that station |
+
+A fee month is one maintenance cycle of the engine: 60 s of game time, whatever the
+calendar shows. The date can run faster; fees, like maintenance, do not follow it.
 
 Splitting by stops, not by where a fare is paid, is deliberate: a pickup station
 (a mine, a farm) earns nothing itself but is part of the route. The profit share
@@ -122,18 +125,18 @@ company charges it nothing. A company never pays itself.
 - `CMFEE cid model rate` -- a company's setting. Members only, clamped to the model's
   range and the 5% grid at the stamp, kept in the registry and the save (`fee` on each
   company, `"profit:10"` / `"maint:25"`; free is absent).
-- `CMFEEPAY month params` -- once the game month turns, the **leader**
+- `CMFEEPAY month params` -- once a fee month ends, the **leader**
   (`CM.isLeader`) reads its own world, works out the month's transfers
   (`CM.feeSettle`, a pure function) and ships them as `payer>payee=amount;...`.
   Every instance books exactly those amounts at the stamp as balance-only journal
   entries (type 6), between its own player entities for the two companies. What the
   engine reports for profit or maintenance on other machines never matters, so a
   number that differs between machines cannot split the worlds. The leader decides
-  what to settle from `co.feeLast` (in the save), not from watching the date turn, so
+  what to settle from `co.feeLast` (`feeMonth` in the save), not from watching the turn, so
   a month that ended across a reload, a join or a leader change is still settled,
   once. A month that ends while every company is free ships an empty settlement, so
   a fee set later is never charged for it. Of a backlog only the latest month is
-  settled (the journals show one window); the older ones are logged.
+  settled; the older ones are logged.
 - A payer pays at most its cash (`CM.feeCapToCash`, on the leader; balances are the
   same everywhere): over that, its transfers shrink in proportion.
 - At the stamp a leg that cannot be booked here (no player entity yet, or the
@@ -157,7 +160,7 @@ company charges it nothing. A company never pays itself.
   (`CM.feeLineNotice`, called from `lines.lua`), once per line until the charging
   owners on it change.
 
-**Tests.** `tools/station_fee_test.py` (74 checks): the setting and its limits on
+**Tests.** `tools/station_fee_test.py` (76 checks): the setting and its limits on
 every machine, the save, the sums (profit split, pickup stops, losses, closed
 stations, two owners on one line, maintenance split, rounding), the booking on both
 machines, the month dedupe, the leader-only tick, and reading lines and station
@@ -171,11 +174,13 @@ cap, the breakdown through the save, coop mode, `sharedstations=0`).
 
 1. **The two numbers** are wired (probe run 2026-11-30, `tools/station_fee_probe.py`).
    Every company, line and vehicle has an `ACCOUNT` component whose `journal` lists
-   `{amount, time, category.type}` in game milliseconds; type 4 (maintenance) and 1
-   (interest) are booked at every month turn, a vehicle's income is type 5.
-   `CM.feeMonthWindow` takes the last two turn times from the companies' journals;
-   `CM.feeLineProfit` sums the line's vehicles' entries between them;
-   `CM.feeStationMaint` sums `MAINTENANCE_COST.maintenanceCost` (per month) of the
+   `{amount, time, category.type}` in game milliseconds; type 4 (maintenance) is
+   booked every 60 s, type 1 (interest) every 60.875 s, a vehicle's income is type 5.
+   Until 2026-12-12 the month was taken between the last two entries of either type,
+   once per calendar month: windows of a few seconds, some charged several times.
+   `CM.feeMonthWindow` is now plain arithmetic on the 60 s cycle;
+   `CM.feeLineProfit` sums the line's vehicles' entries in it;
+   `CM.feeStationMaint` sums `MAINTENANCE_COST.maintenanceCost` (per 60 s) of the
    group's station constructions, roadside stops cost 0. Known limits: a vehicle
    counts for the line it serves at settlement, with its whole month; a station
    rebuilt during the month charges its new rate. The leader logs
@@ -197,7 +202,7 @@ cap, the breakdown through the save, coop mode, `sharedstations=0`).
      did not cancel (it applied natively and ships unarmed) skips the replay on its
      originator and so gives no notice; a toast or chat line would be more visible.
      Check in the live test whether players notice it at all.
-   - Paused games need no special case: settlement follows the in-game date, which
+   - Paused games need no special case: settlement follows game time, which
      does not move while paused, and each month settles once.
 
 Known limits of the prototype: the leader's world is the reference, so a leader

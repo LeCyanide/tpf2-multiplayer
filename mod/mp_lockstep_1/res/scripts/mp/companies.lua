@@ -620,6 +620,33 @@ function CM.cmSwapWallets(p1, p2)
 	CM.cmSetWallet(p2, b2, l2, b1, l1)
 	return true, b1, l1, b2, l2
 end
+-- LOAN INTEREST (2026-12-12). The engine books it for the human player only, so
+-- each game charged its own company and left the others' loans free: the wallets
+-- split by loan * 1% / 12 at every turn. Each game books the rest here. The turn
+-- is every 60.875 s of game time whatever the calendar does (measured: ACCOUNT
+-- journals of 2026-11-30, and 365 of 373 wallet steps in three sessions' logs).
+-- shortcut: a loan changed within a second or so before the turn can be read at
+-- its old value on one game; compute it at a stamp if `$$ COMPANY WALLETS` shows it.
+CM.CM_INTEREST_MS = 60875
+function CM.cmInterestTick()
+	local now, human = CM.gameTime(), CM.cmHuman()
+	if not now or not human then return end
+	local turn = math.floor(now * 1000 / CM.CM_INTEREST_MS)
+	local last = CM.cmInterestTurn
+	if last and turn > last and not CM.cmBooted then return end   -- who owns what is not known yet: charged once it is
+	CM.cmInterestTurn = turn
+	if not last or turn <= last or CM.cmMode ~= "companies" then return end
+	local scale = 1
+	pcall(function() scale = game.config.advancedOptions.loanInterestScale or 1 end)
+	for cid, pid in pairs(CM.cmCompanyPid) do
+		local _, loan = CM.cmWallet(pid)
+		if pid ~= human and loan and loan > 0 then
+			local due = math.floor(loan * scale / 1200) * (turn - last)
+			CM.cmBookJournal(pid, -due, K.JOURNAL_TRANSFER)
+			CM.cmLog(string.format("CM: interest co%d (pid %s) %d on a loan of %d", cid, tostring(pid), due, loan))
+		end
+	end
+end
 -- Transfer `cost` from company cid to us (refund local, charge the company).
 function CM.cmTransferCost(cid, cost, what)
 	if CM.cmMode ~= "companies" or not cid or cid == CM.cmMyCompany then return end
@@ -955,7 +982,7 @@ function CM.cmSaveState()
 	if co.legacy then st.legacy = co.legacy end
 	if co.start then st.start = { l = co.start.l } end
 	st.reserved1 = CM.cmReserved1
-	st.feeLast = co.feeLast
+	st.feeMonth = co.feeLast   -- saves before 2026-12-12 have `feeLast`, a calendar month: not read, it would block every fee
 	-- last month's breakdown for the menu, as text (number-keyed tables do not survive the save)
 	if co.feeBook then st.feeBook = { month = co.feeBook.month, by = CM.feeEncodeBy(co.feeBook.by), det = co.feeBook.det } end
 	return st
@@ -1034,7 +1061,7 @@ function CM.cmApplySaved(sv)
 				fee = (type(c.fee) == "string" and CM.feeParse(c.fee) ~= "free") and CM.feeCode(CM.feeParse(c.fee)) or nil }
 		end
 	end
-	co.feeLast = tonumber(sv.feeLast)
+	co.feeLast = tonumber(sv.feeMonth)
 	if type(sv.feeBook) == "table" and tonumber(sv.feeBook.month) and CM.feeDecodeBy then
 		co.feeBook = { month = tonumber(sv.feeBook.month), by = CM.feeDecodeBy(sv.feeBook.by),
 			items = CM.feeDecodeItems(sv.feeBook.det), det = type(sv.feeBook.det) == "string" and sv.feeBook.det or nil }

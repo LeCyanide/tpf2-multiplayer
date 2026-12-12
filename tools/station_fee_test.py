@@ -34,6 +34,9 @@ def session():
         m.join()
     s = Session([A, B])
     s.pump()
+    for m in (A, B):   # cash for both companies: a payer pays at most what it has
+        for cid in (1, 2):
+            m.cm().cmBookJournal(m.holdings(cid)[3], 100000)
     return A, B, s
 
 
@@ -182,7 +185,14 @@ check("the menu parses each company's fee and its own last month (24302: nothing
       gui.fee[1] == "profit:10" and gui.feeLast is not None and gui.feeLast.month == 24302 and gui.feeLast.o == 0 and gui.feeLast.i == 0,
       f"{dict(gui.fee)} {gui.feeLast and dict(gui.feeLast)}")
 rec = from_lua(A.cm().cmSaveState())
-check("the save keeps the last settled month", rec.get("feeLast") == 24302, str(rec.get("feeLast")))
+check("the save keeps the last settled month", rec.get("feeMonth") == 24302, str(rec.get("feeMonth")))
+old = {k: v for k, v in rec.items() if k != "feeMonth"}
+old["feeLast"] = 22587
+E = Machine("a", "7656100000000001", "Ada", ROSTER, chip=1)
+E.world({100: {"balance": 100000}}, TOWN, 100)
+E.load(old)
+E.boot()
+check("an older save's calendar month is not taken for a fee month", E.cm().co.feeLast is None, str(E.cm().co.feeLast))
 
 
 # ---------------- the leader's tick ----------------
@@ -318,16 +328,14 @@ check("... B owes A 25% x 1000 x 2/3 = 167", got.endswith("2>1=167"), got)
 # ---------------- the engine readings (shapes from the live probe, 2026-11-30) ----------------
 A, B, s = session()
 pid1 = A.cm().cmCompanyPid[1]
-got = A.L.execute('''local CM, pid1 = ...
+got = A.L.execute('''local CM = ...
   local CT = api.type.ComponentType
   CT.ACCOUNT, CT.MAINTENANCE_COST = "ACC", "MC"
   local function j(rows) local t = {}; for i, r in ipairs(rows) do t[i] = { amount = r[1], time = r[2], category = { type = r[3] } } end; return t end
   local ACC = {
-    -- the company: the month turns at 60875 and 121750 (maintenance 4, interest 1), a buy (3) in between
-    [pid1] = { journal = j({ { -1366, 0, 4 }, { -4166, 60875, 1 }, { -1366, 60875, 4 }, { -826496, 90000, 3 }, { -4166, 121750, 1 }, { -1366, 121750, 4 } }) },
-    -- line 600's vehicles: monthly maintenance (4) and income (5), one income after the last turn
-    [700] = { journal = j({ { -16000, 60875, 4 }, { 172829, 70000, 5 }, { -16000, 121750, 4 }, { 5000, 130000, 5 } }) },
-    [701] = { journal = j({ { 999, 1000, 5 }, { -520, 121750, 4 } }) },
+    -- line 600's vehicles, as probed: maintenance (4) every 60 s, income (5) when a trip ends
+    [700] = { journal = j({ { -16000, 1440000, 4 }, { 172473, 1460000, 5 }, { -15360, 1500000, 4 }, { 5000, 1500400, 5 }, { -16000, 1560000, 4 } }) },
+    [701] = { journal = j({ { 999, 1439000, 5 }, { -520, 1440000, 4 }, { -520, 1500000, 4 }, { -520, 1560000, 4 } }) },
   }
   local real = api.engine.getComponent
   api.engine.getComponent = function(eid, t)
@@ -339,18 +347,21 @@ got = A.L.execute('''local CM, pid1 = ...
   end
   api.engine.system.transportVehicleSystem.getLineVehicles = function(lid) return ({ [600] = { 700, 701 }, [601] = {} })[lid] end
   api.engine.system.streetConnectorSystem = { getConstructionEntityForStation = function(st) return ({ [510] = 800, [511] = 800, [512] = 801 })[st] or -1 end }
-  local w = CM.feeMonthWindow()
-  return table.concat({ tostring(w and w.prev), tostring(w and w.last), tostring(CM.feeLineProfit(600)), tostring(CM.feeLineProfit(601)),
-    tostring(CM.feeLineProfit(602)), tostring(CM.feeStationMaint(500)), tostring(CM.feeStationMaint(501)), tostring(CM.feeStationMaint(-1)) }, " ")''',
-                   A.cm(), pid1)
+  local now = {}
+  for i, t in ipairs({ 1499.9, 1500.2, 1500.6 }) do CM.gameTime = function() return t end; now[i] = CM.feeMonthNow() end
+  return table.concat({ table.concat(now, ","), tostring(CM.feeLineProfit(600, 24)), tostring(CM.feeLineProfit(601, 24)),
+    tostring(CM.feeLineProfit(602, 24)), tostring(CM.feeStationMaint(500)), tostring(CM.feeStationMaint(501)), tostring(CM.feeStationMaint(-1)),
+    tostring(CM.feeLineProfit(600, 23) + CM.feeLineProfit(600, 24) + CM.feeLineProfit(600, 25)) }, " ")''',
+                   A.cm())
 r = got.split()
-check("the month that ended lies between the last two turns in the company journal", r[0:2] == ["60875", "121750"], got)
-check("a line's profit sums its vehicles' entries in that month only (172829 - 16000 - 520)", r[2] == "156309", got)
-check("a line without vehicles makes 0", r[3] == "0", got)
-check("an unreadable line is nil, never a guess", r[4] == "nil", got)
-check("a station's maintenance sums its constructions once each (1366 + 150)", r[5] == "1516", got)
-check("a group of roadside stops costs 0", r[6] == "0", got)
-check("an invalid id is nil", r[7] == "nil", got)
+check("a month is 60 s of game time, over once the engine's bookings at the turn are in", r[0] == "24,24,25", got)
+check("a line's profit sums its vehicles' entries in that month only (172473 - 15360 - 520)", r[1] == "156593", got)
+check("months next to each other count every entry exactly once", r[7] == str(172473 + 5000 + 999 - 16000 - 15360 - 16000 - 3 * 520), got)
+check("a line without vehicles makes 0", r[2] == "0", got)
+check("an unreadable line is nil, never a guess", r[3] == "nil", got)
+check("a station's maintenance sums its constructions once each (1366 + 150)", r[4] == "1516", got)
+check("a group of roadside stops costs 0", r[5] == "0", got)
+check("an invalid id is nil", r[6] == "nil", got)
 
 
 # ---------------- Grok's review (2026-11-30) ----------------
@@ -381,8 +392,8 @@ s.pump()
 # 2. a leg without a player entity is booked later, not lost
 A, B, s = session()
 pid2 = B.cm().cmCompanyPid[2]
-B.L.execute("local CM = ...; CM.cmCompanyPid[2] = nil", B.cm())
 b1, b2 = wallet(B, 1), wallet(B, 2)
+B.L.execute("local CM = ...; CM.cmCompanyPid[2] = nil", B.cm())
 a2 = wallet(A, 2)
 A.T.sent[len(A.T.sent) + 1] = to_lua(A.L, {"op": "CMFEEPAY", "month": 24300, "params": "2>1=700"})
 s.pump()

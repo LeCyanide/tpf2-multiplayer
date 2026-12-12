@@ -202,49 +202,26 @@ end
 -- ---------- engine readings (leader only; never shipped as state) ----------
 -- Found by the live probe (tools/probe/station_fee_probe.lua, 2026-11-30): every
 -- company, line and vehicle has an ACCOUNT whose journal is a list of
--- { amount, time (game ms, ascending), category.type }. Type 4 is maintenance and
--- type 1 loan interest, both booked at every month turn; a vehicle's income is
--- type 5. A construction's MAINTENANCE_COST.maintenanceCost is its cost per month.
+-- { amount, time (game ms, ascending), category.type }. Type 4 is maintenance,
+-- booked every 60 s of game time whatever the calendar does; a vehicle's income is
+-- type 5. A construction's MAINTENANCE_COST.maintenanceCost is its cost per 60 s.
+-- (Loan interest, type 1, runs on its own 60.875 s timer: companies.lua.)
 -- Each reader returns a number, or nil when the engine could not be read; a model
 -- without its number charges nothing and says so in the log.
-CM.FEE_TURN_TYPES = { [1] = true, [4] = true }
 local function feeValid(id) return type(id) == "number" and id >= 0 end
--- the month that just ended as game times { prev, last }: (prev, last] lies between
--- the last two month turns, read from the companies' own journals
-function CM.feeMonthWindow()
-	local pids = {}
-	pcall(function() pids[#pids + 1] = api.engine.util.getPlayer() end)
-	for _, pid in pairs(CM.cmCompanyPid or {}) do pids[#pids + 1] = pid end
-	local times, list = {}, {}
-	for _, pid in ipairs(pids) do
-		if feeValid(pid) then
-			pcall(function()
-				local acc = api.engine.getComponent(pid, api.type.ComponentType.ACCOUNT)
-				local j = acc and acc.journal
-				local found = 0
-				for i = (j and #j or 0), 1, -1 do
-					local e = j[i]
-					local t = tonumber(e.time)
-					if t and CM.FEE_TURN_TYPES[e.category and e.category.type] and not times[t] then
-						times[t] = true
-						list[#list + 1] = t
-						found = found + 1
-						if found >= 2 then break end
-					end
-				end
-			end)
-		end
-	end
-	if #list == 0 then return nil end
-	table.sort(list, function(a, b) return a > b end)
-	return { prev = list[2] or -1, last = list[1] }
+-- A fee month is one maintenance cycle: month n is the game time (n, n + 1] * 60 s,
+-- so it holds each vehicle's maintenance exactly once. The calendar's month does
+-- not: the date can run faster, and then one cycle was charged several times.
+CM.FEE_MONTH_MS = 60000
+function CM.feeMonthWindow(month)
+	return { prev = month * CM.FEE_MONTH_MS, last = (month + 1) * CM.FEE_MONTH_MS }
 end
 -- shortcut: a vehicle counts for the line it serves now, with its whole month; one
 -- sold or moved during the month takes its month with it. Upgrade if M9 shows it
 -- matters: the line's own ACCOUNT (empty on the probe's lines without vehicles).
-function CM.feeLineProfit(lineId)      -- the line's profit over the month that just ended
-	local win = CM.feeWin or CM.feeMonthWindow()
-	if not win or not feeValid(lineId) then return nil end
+function CM.feeLineProfit(lineId, month)      -- the line's profit over that fee month
+	local win = CM.feeMonthWindow(month)
+	if not feeValid(lineId) then return nil end
 	local sum = 0
 	local ok = pcall(function()
 		local vs = api.engine.system.transportVehicleSystem.getLineVehicles(lineId)
@@ -264,7 +241,7 @@ function CM.feeLineProfit(lineId)      -- the line's profit over the month that 
 end
 -- shortcut: the monthly rate at settlement, not the month's bookings; a station
 -- rebuilt during the month charges its new rate for all of it
-function CM.feeStationMaint(stationGroup)  -- the station's maintenance over the month that just ended
+function CM.feeStationMaint(stationGroup)  -- the station's maintenance per fee month
 	if not feeValid(stationGroup) then return nil end
 	local total, seen = 0, {}
 	local ok = pcall(function()
@@ -301,10 +278,9 @@ function CM.feeNameOf(eid)
 	end)
 	return name
 end
--- this world's lines and the stations they use, in the shape CM.feeSettle takes
-function CM.feeCollect()
+-- this world's lines in that fee month and the stations they use, in the shape CM.feeSettle takes
+function CM.feeCollect(month)
 	local lines, byGroup, groups = {}, {}, {}
-	CM.feeWin = CM.feeMonthWindow()   -- one window for every line of this settlement
 	local ids = {}
 	pcall(function() ids = api.engine.system.lineSystem.getLines() or {} end)
 	local sorted = {}
@@ -327,7 +303,7 @@ function CM.feeCollect()
 				end
 			end
 			local profit
-			pcall(function() profit = CM.feeLineProfit(lid) end)
+			pcall(function() profit = CM.feeLineProfit(lid, month) end)
 			lines[#lines + 1] = { cid = cid, lid = lid, profit = profit, stops = stops, name = CM.feeNameOf(lid) }
 		end
 	end
@@ -339,22 +315,15 @@ function CM.feeCollect()
 		st.name = CM.feeNameOf(sg)
 		stations[#stations + 1] = st
 	end
-	CM.feeWin = nil
 	return lines, stations
 end
 
 -- ---------- the month ----------
--- today's date as a month number (year * 12 + month - 1), from the same reading
--- SETDATE uses (pacing.lua): the year is the entry above 31
+-- the fee month running now; a new one starts half a second late, so the engine's
+-- own bookings at the turn are in the journals when the old one is settled
 function CM.feeMonthNow()
-	local cur
-	pcall(function() cur = game.interface.getDateFromNowPlusOffsetDays(0) end)
-	if type(cur) ~= "table" then return nil end
-	local a, m, c = tonumber(cur[1]), tonumber(cur[2]), tonumber(cur[3])
-	if not a or not m or not c then return nil end
-	local y = (a > 31) and a or ((c > 31) and c or nil)
-	if not y then return nil end
-	return y * 12 + (m - 1)
+	local t = CM.gameTime()
+	return t and math.floor((t * 1000 - 500) / CM.FEE_MONTH_MS) or nil
 end
 function CM.feeAnyCharges()
 	for _, cid in ipairs(CM.cmIds()) do if CM.feeOf(cid) ~= "free" then return true end end
@@ -403,9 +372,9 @@ function CM.feeCapToCash(t, balanceOf)
 end
 -- leader only, about once a second: settle the month that ended, unless the save
 -- says it is settled (co.feeLast). Read from the saved marker, not from watching
--- the date turn, so a month that ended across a reload, a join or a leader change
--- is still settled once. Only the latest ended month can be read (the journals
--- give one window); older ones still open are logged and skipped.
+-- the turn, so a month that ended across a reload, a join or a leader change
+-- is still settled once. Only the latest ended month is settled; older ones still
+-- open are logged and skipped.
 function CM.feeTick()
 	CM.cmEnsure()
 	if CM.feeRetry and #CM.feeRetry > 0 then CM.feeRetryTick() end
@@ -423,7 +392,7 @@ function CM.feeTick()
 	if CM.feePending == due and (CM.ticks or 0) - (CM.feePendingAt or 0) < CM.FEE_PENDING_TICKS then return end
 	local ended = due
 	if last and last < due - 1 then
-		CM.cmLog(string.format("FEE: months %d..%d were never settled -- skipped, only month %d can still be read", last + 1, due - 1, due))
+		CM.cmLog(string.format("FEE: months %d..%d were never settled -- skipped, only month %d is", last + 1, due - 1, due))
 	end
 	local t, items = {}, {}
 	if not CM.feeAnyCharges() then
@@ -431,9 +400,9 @@ function CM.feeTick()
 	elseif CM.feeSharedOff() then
 		CM.cmLog(string.format("FEE: month %d -- sharedstations=0 here, nothing charged", ended))
 	else
-		local lines, stations = CM.feeCollect()
-		local win = CM.feeMonthWindow()
-		if win then CM.cmLog(string.format("FEE: month %d read from game time %s to %s", ended, tostring(win.prev), tostring(win.last))) end
+		local lines, stations = CM.feeCollect(ended)
+		local win = CM.feeMonthWindow(ended)
+		CM.cmLog(string.format("FEE: month %d read from game time %d to %d", ended, win.prev, win.last))
 		local skipped
 		t, skipped, items = CM.feeSettle(lines, stations, CM.feeOf, CM.cmStationOpen)
 		for _, sk in ipairs(skipped) do CM.cmLog("FEE: " .. sk .. " -- charges nothing this month") end
