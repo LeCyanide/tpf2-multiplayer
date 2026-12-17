@@ -532,6 +532,9 @@ CM.recoveryWorldHash = worldHash
 -- ---------- runtime files: append/read, instance detection, wire broadcast ----------
 -- Lives in res/scripts/mp/io.lua.
 CM.boot("mp.io")
+-- ---------- DIAG lines: parseable desync diagnostics, compared offline ----------
+-- Lives in res/scripts/mp/diag.lua (see the header there).
+CM.boot("mp.diag")
 -- ---------- multi-company mode (opt-in; co-op is the default and is untouched) ----------
 -- Lives in res/scripts/mp/companies.lua (see the header there).
 CM.boot("mp.companies")
@@ -853,6 +856,8 @@ local function checkHash(now)
 		if dt > pf.max then pf.max = dt; CM.hashPartsWorst = CM.hashPartsMs end
 		CM.perfHash = pf
 	end
+	-- DIAG TS: every train's halt state at this stamp's sim time (diag.lua)
+	if CM.diagTrainStamp then pcall(CM.diagTrainStamp, stamp, now) end
 	if not sawCrossing then
 		CM.dashLastDetail = detail
 		log(string.format("hash t=%d: this game entered that interval at %.1f rather than crossing its start (a load) -- the sample is not comparable with anyone else's and is not published", stamp, now))
@@ -1091,6 +1096,9 @@ function data()
 			CM.shipParkedBuys()
 			CM.pollVehKeys()
 			lap = CM.perfLane("vehicles", lap)
+			-- DIAG TRAIN: halts outside stations, always on (diag.lua; diag_train_every)
+			if CM.diagTrainTick then pcall(CM.diagTrainTick) end
+			lap = CM.perfLane("diag_trains", lap)
 			-- diagnostics only, off unless watch_trains=1 (vehicles.lua CM.vehWatchOn)
 			if CM.vehWatchOn() then
 				CM.watchDepartures()

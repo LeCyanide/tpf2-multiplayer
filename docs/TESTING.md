@@ -244,7 +244,35 @@ Not replicated, so not tested: vehicle stop/start, manual departure, maintenance
 | connection trouble | the panel's status line; `lobby_proc.log`; `tpf2_menu.log` |
 | a crash | a new `.dmp` in the game's `crash_dump` folder |
 
+| which side diverged first, and why | the `DIAG` lines (below), lined up between the two players' logs |
+
 Log locations: [DEVELOPMENT.md](DEVELOPMENT.md#logs).
+
+### DIAG lines
+
+Parseable diagnostics for comparing two players' logs after a session (`mp/diag.lua`). Each is
+`DIAG <KIND> key=value ...` with no spaces inside a value, `nil` for a value that could not be read,
+and `now=<game time>` at the end. They go to stdout and to `mp_diag_<letter>.log` in the data folder,
+which survives a crash. Nothing is sent or hashed; `diag_desync=0` in `tpf2_slice.cfg` turns them
+off ([CONFIGURATION.md](CONFIGURATION.md#tpf2_slicecfg)).
+
+| kind | when | fields |
+|---|---|---|
+| `HDR` | every game-script load (two per world load) | `v` format version, `mod` installed release (`tpf2mp_version.txt`), `side`, `peer`, `mode`, `wall`, `diag`, `watch_trains` |
+| `COST` | a replayed build another company paid for landed here | `op` (`CON`, `VBUY`, `ROAD`, `STOP`, ...), `key`, `id`, `origin_co`, `me_co`, `me_pid`, `bal0` (our wallet at apply), `bal_now`, `delta`, or `cost` for proposal builds; `action`: `moved`, `skip_nonpositive`, `skip_nil_bal`, `skip_no_snapshot`, `skip_same_co`, `skip_no_expected_co`, `skip_not_companies` |
+| `LOC` | an action applied at a different time here, or only here | `kind`: `LUPDATE_EARLY` (`key`, `line`, `stops`), `LOAN_LOCAL` (`from`, `to`), `SWITCH` (`from_co`, `to_co`, `moved_mine`, `moved_theirs`, `wallet_ok`); `tick` |
+| `INJ` | an inject-file read returned data | `off0`, `off1`, `bytes`, `lines`, `tail` (bytes of a partial line left for the next poll), `carry_in`/`carry_out` (a `VBUY` held over); an `inject: unparsed line` after it belongs to that read |
+| `VT` | each drift comparison with a peer (the `VPOS` stamp) | `t`, `vs`, `types` = `carrier:n:over1m:over10m:max:mean` per carrier, `;` between |
+| `TRAIN` | a train stopped outside a station or depot (a signal, a blocked section), and when it moved again; sampled every `diag_train_every` updates | `ev=halt`: `key`, `step`, `state`, `edge` (a local id), `idx`, `n`, `x`, `y`; `ev=go`: `key`, `step`, `halted_steps`, `now_kind`; `ev=off` past 200 trains |
+| `TS` | every hash stamp, from a fresh sample at the stamp's sim time | `t`, `at`, `step`, `n`, `moving`, `route`, `station`, `depot`, `halted` = `key:kind:steps` per stopped train (`route` or `station`), `;` between |
+
+`TRAIN` steps are those of the first sample that saw the change, so they can trail the real step by up
+to `diag_train_every` updates, differently on each side, and a shorter stop is missed. Compare the
+two sides with `TS`: both games sample the same sim time there. A train stopped en route on one side
+only is the "blocked in one game, running in the other" case.
+
+A `COST` line with `action=moved` is followed by the `CM: cost ...` line of the booking; any other
+action is a cost that stayed with this game's own company.
 
 ## Reporting a failure
 

@@ -539,6 +539,7 @@ function CM.pollVehKeys()
 				if onALine then CM.cmLog(string.format("CM: vehicle %d is on a line -> follows its line, setPlayer skipped", fresh[1]))
 				else CM.cmReassignEntity(fresh[1], p.company, "vehicle") end
 				local nowBal = CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
+				pcall(CM.diagCostDecision, "VBUY", p.key, fresh[1], p.company, p.bal0, nowBal)
 				if p.bal0 and nowBal then CM.cmTransferCost(p.company, p.bal0 - nowBal, "VBUY " .. p.key) end
 			end
 			resolved[#resolved + 1] = i
