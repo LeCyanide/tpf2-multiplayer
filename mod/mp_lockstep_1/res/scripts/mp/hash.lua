@@ -716,6 +716,10 @@ local function worldHash(now)
 		-- pairs() order is undefined and differs run to run, so BOTH orders are
 		-- imposed here and neither depends on how the engine enumerated them.
 		table.sort(rail, function(a, b) return a.id < b.id end)
+		-- the train list for the DIAG train sampler (diag.lua), so it never scans the map itself
+		local ids = {}
+		for i = 1, #rail do ids[i] = rail[i].id end
+		CM.diagRailIds = ids
 		for i = 1, #rail do tnById[i] = rail[i].name end
 		for i = 1, #rail do tnSorted[i] = rail[i].name end
 		table.sort(tnSorted)

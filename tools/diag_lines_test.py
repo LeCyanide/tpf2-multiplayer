@@ -12,6 +12,9 @@ mocked, and checks:
   - INJ: one line per read with offsets, line count, the partial tail and
     the VBUY carry;
   - VT: drift split by carrier;
+  - TRAIN / TS: halts outside stations logged as halt/go with the step, station
+    dwells and depots only counted, road vehicles ignored, the sample cadence,
+    and the per-stamp summary;
   - the hooks are in place at every call site, and the module boots after
     io.lua and before companies.lua.
 
@@ -87,6 +90,53 @@ function H.vt(stamp, o, spec)
   end
   CM.diagVposTypes(stamp, o, rows)
 end
+return H
+''')
+
+
+def train_runtime(base):
+    """diag.lua alone, with a mocked engine of trains and one bus."""
+    L = lupa.LuaRuntime(unpack_returned_tuples=True)
+    g = L.globals()
+    g.DIAG_SRC = DIAG_SRC
+    g.BASE = base.replace("\\", "/") + "/"
+    return L.execute(r'''
+local CT = { TRANSPORT_VEHICLE = 1, MOVE_PATH = 2 }
+local ST = { IN_DEPOT = 0, EN_ROUTE = 1, AT_TERMINAL = 2, GOING_TO_DEPOT = 3 }
+local CAR = { ROAD = 0, RAIL = 1 }
+-- vid -> { carrier, state, speed, edge }
+local V = {}
+local reads = 0
+api = { type = { ComponentType = CT, enum = { TransportVehicleState = ST, Carrier = CAR } },
+  engine = { getComponent = function(vid, t)
+    reads = reads + 1
+    local v = V[vid]; if not v then return nil end
+    if t == CT.TRANSPORT_VEHICLE then return { carrier = v.carrier, state = v.state } end
+    if t == CT.MOVE_PATH then
+      return { dyn = { speed = v.speed, pathPos = { edgeIndex = 1 } },
+               path = { edges = { { edgeId = { entity = 900 } }, { edgeId = { entity = v.edge or 901 } } } } }
+    end
+  end } }
+game = { interface = { getEntity = function(vid) return { position = { 100.04, -50.06, 0 } } end } }
+local logs = {}
+local K = { BASE = BASE, INSTANCE = "a", PEER = "b", SIM_STEP = 0.2 }
+local cfg = {}
+local now = 1000
+local CM = { ticks = 0, vehKeyOf = { [11] = "a:11", [12] = "b:12", [13] = "a:13", [20] = "a:20" } }
+function CM.cfgFlag(k, d) local v = cfg[k]; if v == nil then return d end; return v == "1" end
+function CM.cfgNum(k, d) return tonumber(cfg[k]) or d end
+function CM.gameTime() return now end
+function CM.stepOf(t) return math.floor(t / K.SIM_STEP + 0.5) end
+assert(load(DIAG_SRC, "@diag.lua"))()(CM, K, function(s) logs[#logs + 1] = s end)
+local H = { CM = CM }
+function H.set(vid, carrier, state, speed) V[vid] = { carrier = CAR[carrier], state = ST[state], speed = speed } end
+function H.ids(csv) local t = {} for v in csv:gmatch("%d+") do t[#t + 1] = tonumber(v) end CM.diagRailIds = t end
+function H.cfg(k, v) cfg[k] = v end
+function H.advance(dt, ticks) now = now + dt; CM.ticks = CM.ticks + ticks; CM.diagTrainTick() end
+function H.stamp(t) CM.diagTrainStamp(t, now) end
+function H.logs() return table.concat(logs, "\n") end
+function H.clear() logs = {} end
+function H.reads() return reads end
 return H
 ''')
 
@@ -232,6 +282,73 @@ def main():
               f.get("types"))
         check("VT: stamp and peer", f.get("t") == "18720" and f.get("vs") == "b", f)
 
+    # --- TRAIN / TS
+    t = train_runtime(base)
+    t.set(11, "RAIL", "EN_ROUTE", 20.0)
+    t.set(12, "RAIL", "AT_TERMINAL", 0.0)
+    t.set(13, "RAIL", "IN_DEPOT", 0.0)
+    t.set(20, "ROAD", "EN_ROUTE", 0.0)      # a bus the hash's fallback list may carry
+    t.ids("11,12,13,20")
+    t.advance(0.2, 10)                       # first sample: state only, no events
+    check("TRAIN: the first sample logs nothing", not diag_lines(t.logs(), "TRAIN"), t.logs())
+    t.set(11, "RAIL", "EN_ROUTE", 0.0)       # held at a signal
+    t.advance(0.2, 5)
+    check("TRAIN: nothing between samples (cadence 10)", not diag_lines(t.logs(), "TRAIN"), t.logs())
+    t.advance(0.2, 5)
+    halts = diag_lines(t.logs(), "TRAIN")
+    check("TRAIN: a halt en route logs ev=halt", len(halts) == 1, t.logs())
+    if halts:
+        f = fields(halts[0])
+        check("TRAIN halt: key, step, state, edge, position",
+              f.get("ev") == "halt" and f.get("key") == "a:11" and f.get("step") == "5003"
+              and f.get("state") == "EN_ROUTE" and f.get("edge") == "901" and f.get("idx") == "1"
+              and f.get("x") == "100" and f.get("y") == "-50.1", f)
+    t.clear()
+    t.stamp(1008)
+    ts = diag_lines(t.logs(), "TS")
+    check("TS: one line per stamp", len(ts) == 1, t.logs())
+    if ts:
+        f = fields(ts[0])
+        check("TS: counts, the bus not counted",
+              f.get("n") == "3" and f.get("moving") == "0" and f.get("route") == "1"
+              and f.get("station") == "1" and f.get("depot") == "1", f)
+        check("TS: halted trains key:kind:steps, sorted", f.get("halted") == "a:11:route:0;b:12:station:2", f)
+        check("TS: stamp and sim time", f.get("t") == "1008" and f.get("at") == "1000.6" and f.get("step") == "5003", f)
+    t.clear()
+    t.set(11, "RAIL", "EN_ROUTE", 12.0)
+    t.set(12, "RAIL", "EN_ROUTE", 5.0)       # leaves the station: no event, it never halted en route
+    t.advance(1.0, 10)
+    ev = [fields(x) for x in diag_lines(t.logs(), "TRAIN")]
+    check("TRAIN: moving again logs ev=go with the halt length",
+          len(ev) == 1 and ev[0].get("ev") == "go" and ev[0].get("key") == "a:11"
+          and ev[0].get("halted_steps") == "5" and ev[0].get("now_kind") == "moving", ev)
+    # diag_train_every=0: no sampling, no events, TS stays
+    t.clear()
+    t.cfg("diag_train_every", "0")
+    t.set(11, "RAIL", "EN_ROUTE", 0.0)
+    r0 = t.reads()
+    t.advance(1.0, 50)
+    check("diag_train_every=0: no reads between stamps", t.reads() == r0, t.reads() - r0)
+    t.stamp(1016)
+    check("diag_train_every=0: TS still written, no TRAIN event",
+          len(diag_lines(t.logs(), "TS")) == 1 and not diag_lines(t.logs(), "TRAIN"), t.logs())
+    t.cfg("diag_train_every", "10")
+    # diag_desync=0: nothing
+    t.clear()
+    t.cfg("diag_desync", "0")
+    t.advance(1.0, 10)
+    t.stamp(1024)
+    check("diag_desync=0: no TRAIN or TS", "DIAG" not in t.logs(), t.logs())
+    t.cfg("diag_desync", "1")
+    # over the cap: off once, said once
+    t.clear()
+    t.ids(",".join(str(i) for i in range(1000, 1201)))
+    t.advance(1.0, 10)
+    t.advance(1.0, 10)
+    off = [fields(x) for x in diag_lines(t.logs(), "TRAIN")]
+    check("TRAIN: over 200 trains switches off, said once",
+          len(off) == 1 and off[0].get("ev") == "off" and off[0].get("trains") == "201", off)
+
     # --- call sites (source), so a refactor that drops a hook fails here
     def src(name):
         return (MP / name).read_text(encoding="utf-8")
@@ -244,6 +361,7 @@ def main():
         "stops.lua: LOAN_LOCAL": ('"LOC", "kind", "LOAN_LOCAL"', "stops.lua"),
         "hash.lua: VT": ("pcall(CM.diagVposTypes, stamp, o, typed)", "hash.lua"),
         "io.lua: HDR": ("pcall(CM.diagHeader)", "io.lua"),
+        "hash.lua: train list": ("CM.diagRailIds = ids", "hash.lua"),
     }
     for name, (needle, f) in sites.items():
         check("hook: " + name, needle in src(f))
@@ -252,6 +370,9 @@ def main():
     check("cons.lua: COST before the transfer",
           cons.index("diagCostDecision") < cons.index('CM.cmTransferCost(ocid, bal0 - nowBal'))
     ls = LOCKSTEP.read_text(encoding="utf-8")
+    check("hook: lockstep.lua TRAIN tick", "pcall(CM.diagTrainTick)" in ls)
+    check("hook: lockstep.lua TS at the hash stamp",
+          ls.index("local h, detail = worldHash(now)") < ls.index("pcall(CM.diagTrainStamp, stamp, now)"))
     check("boot order: io < diag < companies",
           ls.index('CM.boot("mp.io")') < ls.index('CM.boot("mp.diag")') < ls.index('CM.boot("mp.companies")'))
 

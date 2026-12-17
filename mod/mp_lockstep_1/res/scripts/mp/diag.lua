@@ -20,9 +20,14 @@
 --   INJ   every inject-file read that returned data: offsets, bytes, lines,
 --         a partial tail left, a held VBUY
 --   VT    per hash stamp and peer: vehicle drift split by carrier (road/rail/tram/...)
+--   TRAIN a train halted outside a station or depot (waiting at a signal, blocked)
+--         and when it moved again, with the sim step
+--   TS    per hash stamp: every train's halt state at that stamp's sim time
 --
 -- Switch: diag_desync=0 in tpf2_slice.cfg turns all of it off (default on). Both
--- players should use the same setting; the HDR line repeats it.
+-- players should use the same setting; the HDR line repeats it. The train sampler
+-- has its own cadence, diag_train_every=<updates> (default 10; 0 turns TRAIN off,
+-- TS stays).
 --
 -- Loaded from the game script as require("mp.diag")(CM, K, log). Body kept at
 -- column 0 on purpose: tools/luacheck.py's use-before-define checks look at
@@ -105,7 +110,8 @@ function CM.diagHeader()
 	CM.diag("HDR", "v", K.DIAG_VERSION, "mod", CM.diagModVersion(), "side", K.INSTANCE or "?",
 		"peer", K.PEER or "?", "mode", CM.cmMode or "?", "now", CM.diagNow(),
 		"wall", os.date("%Y-%m-%dT%H:%M:%S"), "diag", CM.diagOn(),
-		"watch_trains", CM.cfgFlag and CM.cfgFlag("watch_trains", false) or false)
+		"watch_trains", CM.cfgFlag and CM.cfgFlag("watch_trains", false) or false,
+		"train_every", CM.diagTrainEvery())
 end
 
 -- A replayed build another company paid for. what: CON/VBUY/ROAD/...; ocid: the
@@ -159,5 +165,169 @@ function CM.diagVposTypes(stamp, o, rows)
 	end
 	-- types = carrier:n:over1m:over10m:max:mean, ";" between carriers
 	CM.diag("VT", "t", stamp, "vs", o, "types", table.concat(parts, ";"))
+end
+
+-- ---------- train halts (TRAIN, TS) ----------
+-- The Nov 30 / Dec 3 playtests: each player saw trains of both companies block
+-- each other in their own game, while the logs had no train state at all
+-- (watch_trains, the step-exact watcher in vehicles.lua, is off by default: it
+-- reads every train's path on EVERY update). This is the always-on, cheaper cut:
+--   * the train list comes from the world hash (CM.diagRailIds, hash.lua), so
+--     there is no extra scan of every vehicle on the map;
+--   * every diag_train_every updates (default 10, about 2 s at speed 1) each train
+--     is read once: TRANSPORT_VEHICLE (state) and MOVE_PATH (speed, edge);
+--   * a halt outside a station or depot (kind=route: a signal, a blocked block)
+--     logs DIAG TRAIN ev=halt, and ev=go when it moves again, with the sim step
+--     and how long it stood. Station dwells and depots are only counted (TS);
+--   * at every hash stamp a fresh sample at that stamp's sim time logs DIAG TS:
+--     counts, and every halted train as key:kind:steps. Both games sample the
+--     same sim time there, so the two TS lines compare directly.
+-- The sampler runs on update frames, not on sim steps, so a halt's step is the
+-- first SAMPLE that saw it: up to diag_train_every updates late, differently on
+-- each side. A halt shorter than that is missed. TS is the exact comparison.
+-- Over 200 trains it switches itself off and says so.
+K.DIAG_TRAIN_MAX = 200
+CM.diagTrain = { last = {}, tick = -1e9, off = false }
+
+function CM.diagTrainEvery()
+	if not CM.cfgNum then return 10 end
+	local ok, v = pcall(CM.cfgNum, "diag_train_every", 10)
+	if not ok or type(v) ~= "number" then return 10 end
+	return math.max(0, math.floor(v))
+end
+
+local TV_STATES = { "IN_DEPOT", "EN_ROUTE", "AT_TERMINAL", "GOING_TO_DEPOT" }
+local function stateName(st)
+	local name = nil
+	pcall(function()
+		local enum = api.type.enum.TransportVehicleState
+		for _, nm in ipairs(TV_STATES) do
+			local v = enum[nm]
+			if v ~= nil and st == v then name = nm; return end
+		end
+	end)
+	return name or tostring(st)
+end
+
+local function trainKey(vid)
+	return (CM.vehKeyOf and CM.vehKeyOf[vid])
+		or (CM.primedVeh and CM.primedVeh[vid] and ("s:" .. tostring(vid)))
+		or ("id" .. tostring(vid))
+end
+
+-- one train, now: nil if it is not a rail vehicle (or gone)
+local function readTrain(vid)
+	local r = nil
+	pcall(function()
+		local tv = api.engine.getComponent(vid, api.type.ComponentType.TRANSPORT_VEHICLE)
+		if not tv then return end
+		local rail = api.type.enum.Carrier.RAIL
+		if rail ~= nil and tv.carrier ~= nil and tv.carrier ~= rail then return end
+		local state = stateName(tv.state)
+		local speed, edge, idx, n = nil, nil, -1, 0
+		pcall(function()
+			local mp = api.engine.getComponent(vid, api.type.ComponentType.MOVE_PATH)
+			if not mp then return end
+			speed = mp.dyn and mp.dyn.speed or nil
+			idx = mp.dyn and mp.dyn.pathPos and mp.dyn.pathPos.edgeIndex or -1
+			local edges = mp.path and mp.path.edges
+			n = edges and #edges or 0
+			if edges and idx >= 0 and idx < n then edge = edges[idx + 1].edgeId.entity end
+		end)
+		local halted = speed ~= nil and speed <= 0.01
+		local kind = "moving"
+		if state == "IN_DEPOT" then kind = "depot"
+		elseif speed == nil then kind = "unknown"
+		elseif halted then kind = (state == "AT_TERMINAL") and "station" or "route" end
+		r = { state = state, speed = speed, edge = edge, idx = idx, n = n, kind = kind }
+	end)
+	return r
+end
+
+local function posOf(vid)
+	local x, y = nil, nil
+	pcall(function()
+		local e = game.interface.getEntity(vid)
+		local p = e and e.position
+		if p then x = math.floor((p[1] or p.x or 0) * 10 + 0.5) / 10; y = math.floor((p[2] or p.y or 0) * 10 + 0.5) / 10 end
+	end)
+	return x, y
+end
+
+-- read every train once; log route halts and their end. Returns the rows.
+function CM.diagTrainSample(step, quiet)
+	local T = CM.diagTrain
+	local ids = CM.diagRailIds
+	if T.off or not ids then return nil end
+	if #ids > K.DIAG_TRAIN_MAX then
+		T.off = true
+		CM.diag("TRAIN", "ev", "off", "trains", #ids, "max", K.DIAG_TRAIN_MAX)
+		return nil
+	end
+	local rows, seen = {}, {}
+	for _, vid in ipairs(ids) do
+		local r = readTrain(vid)
+		if r then
+			seen[vid] = true
+			r.vid, r.key = vid, trainKey(vid)
+			local L = T.last[vid]
+			if not L then
+				L = { kind = r.kind, since = step }
+				T.last[vid] = L
+			elseif L.kind ~= r.kind then
+				if not quiet then
+					if L.kind == "route" then
+						CM.diag("TRAIN", "ev", "go", "key", r.key, "step", step, "halted_steps", step - (L.since or step),
+							"now_kind", r.kind, "state", r.state)
+					end
+					if r.kind == "route" then
+						local x, y = posOf(vid)
+						CM.diag("TRAIN", "ev", "halt", "key", r.key, "step", step, "state", r.state,
+							"edge", r.edge, "idx", r.idx, "n", r.n, "x", x, "y", y)
+					end
+				end
+				L.kind, L.since = r.kind, step
+			end
+			r.steps = step - (L.since or step)
+			rows[#rows + 1] = r
+		end
+	end
+	for vid in pairs(T.last) do if not seen[vid] then T.last[vid] = nil end end
+	return rows
+end
+
+-- every update: sample on the diag_train_every grid
+function CM.diagTrainTick()
+	if not CM.diagOn() then return end
+	local every = CM.diagTrainEvery()
+	if every <= 0 then return end
+	local T = CM.diagTrain
+	local tick = CM.ticks or 0
+	if tick - T.tick < every then return end
+	T.tick = tick
+	local ok, t = pcall(function() return CM.gameTime() end)
+	if not ok or type(t) ~= "number" then return end
+	CM.diagTrainSample(CM.stepOf and CM.stepOf(t) or math.floor(t * 5 + 0.5))
+end
+
+-- at a hash stamp: a fresh sample at the stamp's sim time, as one TS line
+function CM.diagTrainStamp(stamp, now)
+	if not CM.diagOn() then return end
+	local step = CM.stepOf and CM.stepOf(now or 0) or 0
+	-- the halt/go events still fire here, so a halt that opens at a stamp is not lost
+	local rows = CM.diagTrainSample(step, CM.diagTrainEvery() <= 0)
+	if not rows then return end
+	local c = { moving = 0, route = 0, station = 0, depot = 0 }
+	local halted = {}
+	for _, r in ipairs(rows) do
+		c[r.kind] = (c[r.kind] or 0) + 1
+		if r.kind == "route" or r.kind == "station" then
+			halted[#halted + 1] = string.format("%s:%s:%d", tostring(r.key), r.kind, r.steps or 0)
+		end
+	end
+	table.sort(halted)
+	-- halted = key:kind:steps, ";" between, sorted by key
+	CM.diag("TS", "t", stamp, "at", now, "step", step, "n", #rows, "moving", c.moving, "route", c.route,
+		"station", c.station, "depot", c.depot, "halted", #halted > 0 and table.concat(halted, ";") or "-")
 end
 end
