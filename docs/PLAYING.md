@@ -272,9 +272,14 @@ For a bug report, send the logs of **every** player. The mod gathers them in one
 - Each time the game starts, the previous run's logs are saved there as `<date>-<time>-previous`: the
   game's own log (with the mod's script lines), the logs of the mod's DLLs and the lobby, and the newest
   crash dumps with the game log kept beside each. This happens after a crash too, so after a crash just
-  start the game again. The last 2 runs are kept.
+  start the game again. The last 5 runs are kept.
 - **OPEN LOGS** at the top of the Multiplayer panel copies the running game's logs into a
-  `<date>-<time>-now` folder and opens the folder. The last 2 of these are kept as well.
+  `<date>-<time>-now` folder and opens the folder. The last 5 of these are kept as well.
+
+So the session you just played is in a `-previous` folder only after the game has started again,
+and that folder is named after the restart, not the session. The surest way to send the session you
+just played: quit the game, then run `collect_logs.cmd` (below) **before** starting it again. Its
+`mp_diag_<letter>.log` and the game's `stdout.txt` are that session.
 
 Zip the newest folders and send them. For a fuller report, including a system summary, use `collect_logs.cmd` from the repository's `tools`
 folder: double-click it and it zips the data folder, the logs in the game and lobby folders, the

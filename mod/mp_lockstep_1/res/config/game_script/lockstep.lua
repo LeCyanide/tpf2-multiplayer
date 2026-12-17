@@ -532,6 +532,9 @@ CM.recoveryWorldHash = worldHash
 -- ---------- runtime files: append/read, instance detection, wire broadcast ----------
 -- Lives in res/scripts/mp/io.lua.
 CM.boot("mp.io")
+-- ---------- DIAG lines: parseable desync diagnostics, compared offline ----------
+-- Lives in res/scripts/mp/diag.lua (see the header there).
+CM.boot("mp.diag")
 -- ---------- multi-company mode (opt-in; co-op is the default and is untouched) ----------
 -- Lives in res/scripts/mp/companies.lua (see the header there).
 CM.boot("mp.companies")

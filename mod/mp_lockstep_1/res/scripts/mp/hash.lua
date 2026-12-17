@@ -288,6 +288,7 @@ function CM.vposCompare(stamp, o)
 	for j = 1, #b do if b[j][3] then byKey[b[j][3]] = b[j] end end
 	local sum, mx, over1, over10 = 0, 0, 0, 0
 	local worst = {}
+	local typed = {}
 	for i = 1, #a do
 		local ax, ay, ak = a[i][1], a[i][2], a[i][3]
 		local best, pair = nil, ak and byKey[ak] or nil
@@ -309,8 +310,12 @@ function CM.vposCompare(stamp, o)
 			worst[#worst + 1] = { d = d, key = ak, x = ax, y = ay, px = pair and pair[1], py = pair and pair[2], byKey = ak and byKey[ak] ~= nil }
 		end
 		if d > 10 then over10 = over10 + 1 end
+		typed[#typed + 1] = { carrier = ak and CM.vposCarrier and CM.vposCarrier[ak] or nil, d = d }
 	end
 	local mean = sum / #a
+	-- DIAG VT: the same comparison split by carrier, because the top-3 lines below
+	-- hid up to 90 of 93 drifting vehicles (Dec 3) and say nothing per type
+	if CM.diagVposTypes then pcall(CM.diagVposTypes, stamp, o, typed) end
 	-- the offenders, worst first: which vehicle, on which line, where each side has it
 	table.sort(worst, function(p, q) return p.d > q.d end)
 	for i = 1, math.min(3, #worst) do
@@ -697,6 +702,11 @@ local function worldHash(now)
 				-- train was 1,150 m away, 2026-09-16). Silent for a vehicle not bound yet.
 				if raw then raw[#raw + 1] = { math.floor((p[1] or p.x or 0) * 10 + 0.5) / 10, math.floor((p[2] or p.y or 0) * 10 + 0.5) / 10,
 					CM.vehKeyOf and CM.vehKeyOf[vid] or (CM.primedVeh and CM.primedVeh[vid] and ("s:" .. tostring(vid))) or nil } end
+				-- the carrier per key, local only: DIAG VT splits the drift by it
+				if raw and carrier ~= nil and raw[#raw][3] then
+					CM.vposCarrier = CM.vposCarrier or {}
+					CM.vposCarrier[raw[#raw][3]] = carrier
+				end
 			end
 		end
 		-- the raw positions feed the drift METRIC (CM.vposShip / CM.vposCompare):

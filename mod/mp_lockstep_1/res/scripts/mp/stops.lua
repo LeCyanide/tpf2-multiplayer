@@ -238,6 +238,8 @@ function CM.pollLoan()
 		if CM.lastLoan == nil then CM.lastLoan = v; return end
 		if v ~= CM.lastLoan then
 			log(string.format("loan: %d -> %d (player) -> LOAN", CM.lastLoan, v))
+			-- DIAG LOC: the loan already moved here; peers book it at the stamp
+			pcall(CM.diag, "LOC", "kind", "LOAN_LOCAL", "from", CM.lastLoan, "to", v, "tick", CM.ticks)
 			CM.lastLoan = v
 			CM.scheduleLocal("LOAN", { v = v })
 		end

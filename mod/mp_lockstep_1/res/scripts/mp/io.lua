@@ -66,6 +66,8 @@ function CM.readFrom(path, offset)
 	while last > 0 and data:byte(last) ~= 10 do last = last - 1 end
 	if last == 0 then return nil, offset end
 	if last < #data then data = data:sub(1, last) end
+	-- bytes left behind as a partial line, for the DIAG INJ line (inject.lua)
+	CM.readFromTail = size - (offset + #data)
 	return data, offset + #data
 end
 
@@ -111,6 +113,8 @@ function CM.detectInstance()
 	-- world's id must never reach a click in this one
 	pcall(CM.clearFile, K.BASE .. "lockstep_lspare_" .. inst .. ".txt")
 	log("identity " .. K.INSTANCE .. " (peer " .. K.PEER .. ")")
+	-- DIAG HDR: ties this log to a build and a side (mp/diag.lua)
+	if CM.diagHeader then pcall(CM.diagHeader) end
 	-- WALL CLOCK AT SCRIPT START. The game times a few of its own phases
 	-- (ModelRep, shader reload) and those add up to a couple of seconds, which
 	-- is nowhere near how long a 600 MB save actually takes to come up -- most

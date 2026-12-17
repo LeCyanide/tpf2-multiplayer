@@ -713,6 +713,9 @@ function CM.cmSettleBuild(c, res, success, what)
 			end
 		end
 	end)
+	-- DIAG COST: the proposal's own cost figure (no balance snapshot on this path)
+	pcall(CM.diag, "COST", "op", what, "key", c.seq, "id", nil, "origin_co", cid, "me_co", CM.cmMyCompany,
+		"cost", cost, "action", (cost and cost > 0) and "moved" or "skip_nonpositive")
 	if cost and cost > 0 then CM.cmTransferCost(cid, cost, what) end
 end
 CM.CM_OWNED_TYPES = { "CONSTRUCTION", "VEHICLE", "LINE", "BASE_EDGE", "BASE_NODE", "STATION_GROUP", "STATION", "SIGNAL" }
@@ -925,6 +928,8 @@ function CM.cmLocalSwitch(cid)
 	CM.cmCompanyPid[cid] = human
 	CM.cmMyCompany = cid
 	CM.cmRepairAt = (CM.ticks or 0) + 25
+	pcall(CM.diag, "LOC", "kind", "SWITCH", "from_co", old, "to_co", cid, "tick", CM.ticks,
+		"moved_mine", #mine, "moved_theirs", #theirs, "wallet_ok", okW)
 	CM.cmNote(string.format("you now play %s (%d + %d entities moved; wallet %s/%s <-> %s/%s%s)", CM.cmNameOf(cid), #mine, #theirs,
 		tostring(bh), tostring(lh), tostring(bo), tostring(lo), okW and "" or " -- wallet swap FAILED"))
 	CM.cmApplyNames()

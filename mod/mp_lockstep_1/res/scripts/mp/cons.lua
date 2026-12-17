@@ -1566,6 +1566,9 @@ local function landReplayed(id, fn, key, pstr)
 			-- the exact cost -> move it to co<ocid>.
 			local bal0 = CM.cmExpectedBal0[key]; CM.cmExpectedBal0[key] = nil
 			local nowBal = CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
+			-- DIAG COST: every input to the move, and why it was skipped (a skip
+			-- used to leave no line: Dec 3, CONX seq=782 on b, ~1.07M never moved)
+			pcall(CM.diagCostDecision, "CON", key, id, ocid, bal0, nowBal, fn)
 			if bal0 and nowBal then pcall(function() CM.cmTransferCost(ocid, bal0 - nowBal, "CON " .. fn) end) end
 		end
 		return true
