@@ -223,9 +223,11 @@ never by entity id, and compares with the others at common stamps.
   game loses exactly that much game time to its peers), so `savedAt` is the step the file's world
   is at, and a hot joiner starts from the step it says.
 - **Vehicle drift.** Instances also exchange sampled vehicle positions; a maximum drift over
-  10 m between samples taken at the same sim time counts as a desync. The check pairs every
-  vehicle with every other, once per player, so it turns off for good the first time a world
-  has more than 200 vehicles; the switch is saved with the world. The `p` lane stays.
+  10 m between samples taken at the same sim time counts as a desync. Vehicles are
+  paired by their shared key; one without a key is paired with the nearest, up to a fixed amount of
+  searching per comparison (the rest are counted as `unpaired=`). The check turns off for good the
+  first time a world has more than 2,000 vehicles; the switch is saved with the world. A switch saved
+  by a build with the old cap of 200 is ignored. The `p` lane stays.
 - **`dump_egeo=1`** writes every edge to `egeo_<letter>.txt` in the game folder so two instances
   can be diffed (ignore the first line, a per-instance stamp).
 

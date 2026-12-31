@@ -1,17 +1,20 @@
-"""The vehicle drift check stops for good past 200 vehicles, on Lua 5.2, no game.
+"""The vehicle drift check stops for good past 2,000 vehicles, on Lua 5.2, no game.
 
-CM.vposCompare (hash.lua) pairs every vehicle with every vehicle, once per other player per
-hash stamp, on the sim thread: 108 ms per player at 2,000 vehicles. Since 2026-09-15 the
-first stamp that counts more than K.VPOS_MAX_VEHICLES (200), in our world or in a peer's
-LSVPOS n=, turns the check off for good, and the switch rides in the save.
+The first stamp that counts more than K.VPOS_MAX_VEHICLES, in our world or in a peer's
+LSVPOS n=, turns the check off for good, and the switch rides in the save. The cap was 200
+until 2026-12-31, when a real save passed it at 202: vehicles are paired by key, and the
+nearest-point search for the rest is bounded, so 2,000 is affordable.
 
 This runs the real hash.lua (worldHash, vposRecv, vposCompare, the cap) and the real
 CM.vposShip and save/load text cut out of lockstep.lua, against a stub engine:
-  - at 200 vehicles positions are collected, shipped and compared
-  - at 201 the check turns off: nothing collected, shipped, received or compared, history cleared
+  - at the cap positions are collected, shipped and compared
+  - one more and the check turns off: nothing collected, shipped, received or compared, history cleared
   - selling back under the cap does not turn it on again
   - a peer's n= past the cap turns it off here too
   - the switch survives save/load, says so once in the log, and an old save leaves it on
+  - a switch saved under the old cap of 200 is dropped, on every game alike
+  - vehicles without a key: the search stops at its bound, the rest are counted, not judged
+  - what a comparison costs at 200, 500, 1,000 and 2,000 vehicles
 
     python tools/vpos_cap_test.py
 """
@@ -102,24 +105,24 @@ def check(name, cond, extra=''):
 
 print('== at the cap: the check runs')
 a = G.newGame('a')
-ok, err = G.stampHash(a, 200, 12.0)
+ok, err = G.stampHash(a, 2000, 12.0)
 check('worldHash runs to the end on the stub engine', ok, '' if ok else str(err))
-check('200 vehicles: positions collected, check still on', a.CM.vposOff is None and G.count(a.CM.lastVposRaw) == 200)
+check('2,000 vehicles: positions collected, check still on', a.CM.vposOff is None and G.count(a.CM.lastVposRaw) == 2000)
 a.CM.vposShip(12)
 ship1 = len(a.sent)
-check('200 vehicles: shipped in 7 LSVPOS parts', ship1 == 7 and all(l.startswith('LSVPOS t=12 ') for l in a.sent.values()), '%d lines' % ship1)
+check('2,000 vehicles: shipped in 67 LSVPOS parts', ship1 == 67 and all(l.startswith('LSVPOS t=12 ') for l in a.sent.values()), '%d lines' % ship1)
 for line in G.asPeer(a, 1, ship1).values():
     a.CM.vposRecv(line)
-check("a peer's 200 identical positions are compared (mean 0)", a.CM.vposLast is not None and a.CM.vposLast.b is not None
-      and a.CM.vposLast.b.mean == 0 and a.CM.vposLast.b.n == 200)
+check("a peer's 2,000 identical positions are compared (mean 0)", a.CM.vposLast is not None and a.CM.vposLast.b is not None
+      and a.CM.vposLast.b.mean == 0 and a.CM.vposLast.b.n == 2000)
 
 print('== past the cap: off for good')
-ok, _ = G.stampHash(a, 201, 24.0)
-check('201 vehicles: the check turns off, at that count', a.CM.vposOff == 201)
-check('says why, once', G.nlogged(a, 'over the cap of 200 -- the vehicle drift check is off for good') == 1)
+ok, _ = G.stampHash(a, 2001, 24.0)
+check('2,001 vehicles: the check turns off, at that count', a.CM.vposOff == 2001)
+check('says why, once', G.nlogged(a, 'over the cap of 2000 -- the vehicle drift check is off for good') == 1)
 check('nothing collected, the drift history dropped', a.CM.lastVposRaw is None and a.CM.vposLast is None
       and G.count(a.CM.vposMine) == 0 and G.count(a.CM.vposPeer) == 0 and G.count(a.CM.vposHist) == 0)
-check('the world hash still carries the positions in its p lane', ok and 'p201@24.0:' in (G.stampHash(a, 201, 24.0)[1] or ''))
+check('the world hash still carries the positions in its p lane', ok and 'p2001@24.0:' in (G.stampHash(a, 2001, 24.0)[1] or ''))
 a.CM.vposShip(24)
 check('nothing shipped', len(a.sent) == ship1)
 check('the off notice is not repeated at the next stamp', G.nlogged(a, 'vehicle drift check is off') == 1)
@@ -132,25 +135,25 @@ check('a direct compare does nothing', a.CM.vposLast is None)
 G.stampHash(a, 150, 36.0)
 a.CM.vposShip(36)
 check('back under the cap (150 vehicles): still off, nothing collected or shipped',
-      a.CM.vposOff == 201 and a.CM.lastVposRaw is None and len(a.sent) == ship1)
+      a.CM.vposOff == 2001 and a.CM.lastVposRaw is None and len(a.sent) == ship1)
 
 print("== a peer's world past the cap")
 c = G.newGame('c')
 G.stampHash(c, 50, 12.0)
-c.CM.vposRecv('LSVPOS t=12 s=12.0 o=b i=1 m=9 n=250 d=10.0,5.0')
-check("a peer's n=250 turns it off here too, naming the peer", c.CM.vposOff == 250 and G.logged(c, "250 vehicles in b's game"))
+c.CM.vposRecv('LSVPOS t=12 s=12.0 o=b i=1 m=9 n=2500 d=10.0,5.0')
+check("a peer's n=2500 turns it off here too, naming the peer", c.CM.vposOff == 2500 and G.logged(c, "2500 vehicles in b's game"))
 check('and nothing of it is kept', G.count(c.CM.vposPeer) == 0)
 
 print('== saved with the world')
 saved = a.data.save()
-check('save carries the switch', saved.vposOff == 201)
+check('save carries the switch', saved.vposOff == 2001)
 d = G.newGame('a')
 d.data.load(saved)
-check('load restores it, silently (load is the GUI state per-frame sync too)', d.CM.vposOff == 201 and len(d.logs) == 0)
+check('load restores it, silently (load is the GUI state per-frame sync too)', d.CM.vposOff == 2001 and len(d.logs) == 0)
 G.stampHash(d, 120, 12.0)
 d.CM.vposShip(12)
 check('a reloaded world under the cap stays off: nothing collected or shipped', d.CM.lastVposRaw is None and len(d.sent) == 0)
-check('the log says so once', G.nlogged(d, 'the vehicle drift check is off in this world -- it had 201 vehicles') == 1)
+check('the log says so once', G.nlogged(d, 'the vehicle drift check is off in this world -- it had 2001 vehicles') == 1)
 d.CM.vposShip(24)
 check('only once', G.nlogged(d, 'the vehicle drift check is off in this world') == 1)
 e = G.newGame('a')
@@ -158,6 +161,39 @@ e.data.load(L.eval('{ cm = nil }'))
 G.stampHash(e, 120, 12.0)
 check('an older save without the switch leaves the check on', e.CM.vposOff is None and G.count(e.CM.lastVposRaw) == 120)
 check('a running check saves no switch', e.data.save().vposOff is None)
+
+print('== saved under the old cap of 200')
+f = G.newGame('a')
+f.data.load(L.eval('{ vposOff = 202 }'))
+G.stampHash(f, 202, 12.0)
+check('a world switched off at 202 vehicles checks again', f.CM.vposOff is None and G.count(f.CM.lastVposRaw) == 202)
+check('and its next save no longer carries the switch', f.data.save().vposOff is None)
+
+print('== what a comparison costs')
+L.execute(r"""
+-- n vehicles, `unkeyed` of them without a cross-peer key, all 1 m off on the peer
+function compareCost(n, unkeyed)
+  local g = newGame("a")
+  local mine, theirs = {}, {}
+  for i = 1, n do
+    local key = i > unkeyed and ("s:" .. i) or nil
+    mine[i], theirs[i] = { i * 10, 5, key }, { i * 10 + 1, 5, key }
+  end
+  g.CM.vposMine[12] = { s = 12, pts = mine }
+  g.CM.vposPeer.b = { [12] = { s = 12, n = n, m = 1, got = 1, pts = theirs } }
+  local t0 = os.clock()
+  g.CM.vposCompare(12, "b")
+  return (os.clock() - t0) * 1000, g.CM.vposLast.b.mean, g.logs[#g.logs]
+end
+""")
+for n in (200, 500, 1000, 2000):
+    ms, mean, _ = G.compareCost(n, 0)
+    worst, wmean, line = G.compareCost(n, n)
+    print('     %5d vehicles: %.1f ms with keys, %.1f ms with none' % (n, ms, worst))
+    check('%d vehicles: every keyed pair measured' % n, abs(mean - 1) < 1e-6)
+    left = n - 40000 // n
+    check('%d without keys: the search stops at its bound, the rest counted' % n,
+          abs(wmean - 1) < 1e-6 and (('unpaired=%d' % left) in line if left > 0 else 'unpaired' not in line), line)
 
 print('ALL PASS' if not fails else '%d FAILED' % len(fails))
 sys.exit(1 if fails else 0)

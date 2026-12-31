@@ -113,7 +113,7 @@ buttons toggle three sections:
   it was first noticed, and that the fix is to reload a save the host makes. Below it, one row per
   player: whether that player's world matches, whether their clock is in step, and for your own
   row the speed and anything that needs attention (late or lost commands, vehicles drifting apart;
-  that vehicle check turns off for good once the world has more than 200 vehicles).
+  that vehicle check turns off for good once the world has more than 2,000 vehicles).
   **numbers** shows the raw counters (game times, skew, apply lag, drift, balance) for debugging.
 - **chat** (shown): the last lines of the lobby chat, and a **say:** field (Enter sends).
 - **companies** (hidden at first): see [Companies](#companies).
