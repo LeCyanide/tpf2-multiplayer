@@ -113,8 +113,6 @@ function CM.detectInstance()
 	-- world's id must never reach a click in this one
 	pcall(CM.clearFile, K.BASE .. "lockstep_lspare_" .. inst .. ".txt")
 	log("identity " .. K.INSTANCE .. " (peer " .. K.PEER .. ")")
-	-- DIAG HDR: ties this log to a build and a side (mp/diag.lua)
-	if CM.diagHeader then pcall(CM.diagHeader) end
 	-- WALL CLOCK AT SCRIPT START. The game times a few of its own phases
 	-- (ModelRep, shader reload) and those add up to a couple of seconds, which
 	-- is nowhere near how long a 600 MB save actually takes to come up -- most

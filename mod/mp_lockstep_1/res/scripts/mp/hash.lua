@@ -740,6 +740,7 @@ local function worldHash(now)
 
 	-- constructions: player-owned by content, everything else counted
 	local cons, nt = {}, 0
+	local maxCon, maxEdge = 0, 0   -- DIAG W: the highest entity ids, never hashed
 	pcall(function()
 		local t = game.interface.getEntities({ radius = 999999 },
 			{ type = "CONSTRUCTION", includeData = false }) or {}
@@ -747,6 +748,7 @@ local function worldHash(now)
 			local alive = false
 			pcall(function() alive = api.engine.entityExists(cid) end)
 			if alive then
+				maxCon = math.max(maxCon, tonumber(cid) or 0)
 				local co = api.engine.getComponent(cid, api.type.ComponentType.CONSTRUCTION)
 				local fn = co and co.fileName and tostring(co.fileName) or ""
 				if co and co.transf and CM.isPlayerConstruction(cid, fn) then
@@ -789,6 +791,7 @@ local function worldHash(now)
 	local edges = collectEdges()
 	local egeo, egeoZ = {}, {}
 	for _, eid in ipairs(edges) do
+		maxEdge = math.max(maxEdge, tonumber(eid) or 0)
 		local ok, c = pcall(function()
 			return api.engine.getComponent(eid, api.type.ComponentType.BASE_EDGE)
 		end)
@@ -840,6 +843,7 @@ local function worldHash(now)
 		log(string.format("hash cadence: every %d game units (%d edges)", CM.hashEvery, #edges))
 	end
 
+	CM.diagWorldIds = { town = nt, con = maxCon, edge = maxEdge }
 	local hc = hashList(cons, "|")
 	local he = hashList(egeo, "|")
 	-- The verdict hash covers ONLY the components lockstep controls.

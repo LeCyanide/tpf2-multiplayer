@@ -858,6 +858,8 @@ local function checkHash(now)
 	end
 	-- DIAG TS: every train's halt state at this stamp's sim time (diag.lua)
 	if CM.diagTrainStamp then pcall(CM.diagTrainStamp, stamp, now) end
+	-- DIAG P, W: the people breakdown and the entity-id markers at this stamp
+	pcall(CM.diagWorldStamp, stamp, now)
 	if not sawCrossing then
 		CM.dashLastDetail = detail
 		log(string.format("hash t=%d: this game entered that interval at %.1f rather than crossing its start (a load) -- the sample is not comparable with anyone else's and is not published", stamp, now))
@@ -1011,6 +1013,9 @@ function data()
 				pcall(CM.cmEnsure)
 				pcall(CM.cmJoinTick, CM.peerSeen and not CM.catchingUp2 and (CM.behindBy or 0) <= 2)
 				pcall(CM.cmLeaveTick)
+				-- DIAG HDR: from the sim only (the GUI state runs detectInstance too), once
+				-- cmEnsure has settled the real mode; again if the letter changes
+				if CM.diagHdrSide ~= K.INSTANCE then CM.diagHdrSide = K.INSTANCE; pcall(CM.diagHeader) end
 				if CM.feeTick then pcall(CM.feeTick) end                   -- companies: the leader settles station fees when a month ends
 				-- WORLD INTEGRITY, once per load: a road edge without its
 				-- TransportNetwork component is a half-built leftover of a failed

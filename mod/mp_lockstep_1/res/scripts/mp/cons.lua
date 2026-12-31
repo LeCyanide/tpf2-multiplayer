@@ -204,6 +204,7 @@ function CM.conKey(x, y) return string.format("%.1f/%.1f", x, y) end
 CM.consByKey    = {}   -- conKey -> { id=, file=, params=<ser string> }
 local expectedEdit = {}   -- conKey -> true: our own replayed edit is about to replace the entity
 CM.expectedEditOwner = {} -- conKey -> the company that owned the edited building (companies mode)
+CM.expectedEditCost = {}  -- conKey -> the DIAG COST writer of the edit (diag.lua diagCostWatch)
 CM.primeQueue   = {}   -- ids from the first poll, classified a few per tick
 
 -- Is the entity the table names still THAT construction? Entity ids are
@@ -300,7 +301,12 @@ function CM.execConU(c)
 		end
 		expectedEdit[key] = true
 		CM.expectedEditOwner[key] = ownerCid
+		-- DIAG COST at the call and at the landing: no transfer is made for an upgrade
+		-- (73 of them moved no wallet gap on 2026-12-12); these lines show who pays
+		local _, costLog = pcall(CM.diagCostWatch, "CONU", c.seq, ownerCid)
+		CM.expectedEditCost[key] = costLog
 		local uok, uerr = pcall(game.interface.upgradeConstruction, rec.id, c.file, params)
+		pcall(costLog, uok and "called" or "rejected")
 		log(string.format("EXEC CONU seq=%s origin=%s at=%s file=%s target=%d ok=%s%s",
 			tostring(c.seq), tostring(c.origin), tostring(c.at), tostring(c.file), rec.id,
 			tostring(uok), uok and "" or (" err=" .. tostring(uerr))))
@@ -308,6 +314,7 @@ function CM.execConU(c)
 			rec.params = (tonumber(c.diff or 0) == 1) and CM.ser(params) or c.params
 		else
 			expectedEdit[key] = nil
+			CM.expectedEditCost[key] = nil
 			-- Which of the two causes? A no-op self-upgrade with the OWN params of
 			-- the entity must succeed on anything the engine will upgrade at all.
 			-- If it fails, the construction itself cannot be upgraded here --
@@ -1580,6 +1587,8 @@ local function landReplayed(id, fn, key, pstr)
 		-- the replacement landed owned by our player: back to the company that owned it
 		local oc = CM.expectedEditOwner[key]
 		CM.expectedEditOwner[key] = nil
+		pcall(CM.expectedEditCost[key], "landed", id)
+		CM.expectedEditCost[key] = nil
 		if oc and oc ~= CM.cmMyCompany then pcall(function() CM.cmReassignConstruction(id, oc) end) end
 		return true
 	end

@@ -208,6 +208,17 @@ for name, p in (('4x catch-up', four_x), ('16x catch-up', coarse), ('jittery fra
 ticks = {name: p.eval("script.save().__tpf2mp_deterministic_v1.lastUpdate")
          for name, p in (('1x', one_x), ('4x', four_x), ('16x', coarse), ('jitter', rough))}
 assert len(set(ticks.values())) == 1, ticks
+# DIAG NTG: the same lines at the same virtual seconds, whatever the pacing
+def ntg(step):
+    p = run_sims(1, START, [])
+    p.execute('NTG = {}; print = function(s) if s:find("DIAG NTG", 1, true) then NTG[#NTG + 1] = s end end')
+    for t in evenly(step, START, STOP):
+        p.globals().sim = t
+        p.execute('script.update()')
+    return list(p.globals().NTG.values())
+
+
+assert ntg(0.2) == ntg(3.2) and len(ntg(0.2)) == 8 and ' t=528 seed=' in ntg(0.2)[0], ntg(3.2)
 print(f'PASS: 1x, 4x, 16x and jittery pacing all grow towns identically '
       f'({len(base)} writes, last tick {list(ticks.values())[0]})')
 

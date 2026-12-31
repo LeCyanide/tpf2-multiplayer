@@ -12,9 +12,11 @@
 -- spaces ("_" replaces them), nil prints as "nil", lists use ";" between items.
 --
 -- Kinds (docs/TESTING.md, "DIAG lines"):
---   HDR   once per script load: mod version, side, peer, mode, switches
+--   HDR   once per world load, from the sim: mod version, build id of the Lua
+--         files, side, peer, mode, switches
 --   COST  every replayed build another company paid for: the inputs to the cost
---         move and what was done (moved / skip_*)
+--         move and what was done (moved / skip_*); and every terrain edit, asset
+--         stroke and station upgrade: what both companies' wallets did around it
 --   LOC   an action applied at a different time on one side, or only locally:
 --         LUPDATE_EARLY, LOAN_LOCAL, SWITCH
 --   INJ   every inject-file read that returned data: offsets, bytes, lines,
@@ -23,6 +25,9 @@
 --   TRAIN a train halted outside a station or depot (waiting at a signal, blocked)
 --         and when it moved again, with the sim step
 --   TS    per hash stamp: every train's halt state at that stamp's sim time
+--   P     per hash stamp: people by state, and hashes of who they are and where to
+--   W     per hash stamp: town buildings and the highest entity ids
+--   (NTG  the town-growth seed and clock, printed by deterministic_script.lua)
 --
 -- Switch: diag_desync=0 in tpf2_slice.cfg turns all of it off (default on). Both
 -- players should use the same setting; the HDR line repeats it. The train sampler
@@ -106,8 +111,36 @@ function CM.diagModVersion()
 	return v
 end
 
+-- WHICH LUA IS INSTALLED: one hash over the mod's own files as they are on disk. The
+-- release number cannot say: two sessions both read 0.7.1.101 with different code
+-- (Dec 3 and Dec 12). tools/mod_build_id.py gives the same id for a git commit. Line
+-- ends are ignored (a Windows checkout ships CRLF). "?" when a file cannot be read.
+K.DIAG_FILES = {
+	"action_sounds", "assets", "autosig_compat", "companies", "companies_gui", "cons", "conx",
+	"cursors", "deterministic_script", "diag", "fences_compat", "geom", "hash", "inject", "io",
+	"lines", "net", "pacing", "people", "preview_constructions", "previews", "resync", "roads",
+	"sandbox", "shared_infra", "station_fees", "stats", "stops", "terrain", "vehicles", "waypoints",
+}
+function CM.diagBuildId()
+	local id = "?"
+	pcall(function()
+		local root = "mods/mp_lockstep_1/res/"
+		local paths = { root .. "config/game_script/lockstep.lua" }
+		for _, name in ipairs(K.DIAG_FILES) do paths[#paths + 1] = root .. "scripts/mp/" .. name .. ".lua" end
+		local texts = {}
+		for i, p in ipairs(paths) do
+			local f = assert(io.open(p, "rb"))
+			texts[i] = f:read("*a"):gsub("\r", "")
+			f:close()
+		end
+		id = CM.hashList(texts, "|")
+	end)
+	return id
+end
+
 function CM.diagHeader()
-	CM.diag("HDR", "v", K.DIAG_VERSION, "mod", CM.diagModVersion(), "side", K.INSTANCE or "?",
+	if not CM.diagOn() then return end   -- before the file reads
+	CM.diag("HDR", "v", K.DIAG_VERSION, "mod", CM.diagModVersion(), "build", CM.diagBuildId(), "side", K.INSTANCE or "?",
 		"peer", K.PEER or "?", "mode", CM.cmMode or "?", "now", CM.diagNow(),
 		"wall", os.date("%Y-%m-%dT%H:%M:%S"), "diag", CM.diagOn(),
 		"watch_trains", CM.cfgFlag and CM.cfgFlag("watch_trains", false) or false,
@@ -133,6 +166,24 @@ function CM.diagCostDecision(op, key, eid, ocid, bal0, nowBal, extra)
 		"me_pid", CM.cmCompanyPid and CM.cmCompanyPid[CM.cmMyCompany], "bal0", bal0, "bal_now", nowBal,
 		"delta", delta, "action", action, "now", CM.diagNow(), "extra", extra)
 	return action, delta
+end
+
+-- A build the engine charges straight to a company (no cost move by us): the wallets
+-- of that company and of ours, from now until the returned writer is called with what
+-- happened. delta = what co paid, me_delta = what we paid; when co is another company,
+-- me_delta > 0 is a cost on the wrong wallet. A company's income in between is in there
+-- too, so a small negative number is not a cost.
+function CM.diagCostWatch(op, key, cid)
+	if CM.cmMode ~= "companies" then return function() end end
+	local function bal(co) return CM.cmBalance(CM.cmCompanyPid[co]) end
+	local me = CM.cmMyCompany
+	local co0, me0 = bal(cid), bal(me)
+	return function(action, id)
+		local co1, me1 = bal(cid), bal(me)
+		CM.diag("COST", "op", op, "key", key, "id", id, "origin_co", cid, "me_co", me,
+			"bal0", co0, "bal_now", co1, "delta", co0 and co1 and co0 - co1,
+			"me_delta", me0 and me1 and me0 - me1, "action", action)
+	end
 end
 
 -- carrier names, upper case, as the vehicle records hand them back
@@ -329,5 +380,47 @@ function CM.diagTrainStamp(stamp, now)
 	-- halted = key:kind:steps, ";" between, sorted by key
 	CM.diag("TS", "t", stamp, "at", now, "step", step, "n", #rows, "moving", c.moving, "route", c.route,
 		"station", c.station, "depot", c.depot, "halted", #halted > 0 and table.concat(halted, ";") or "-")
+end
+
+-- ---------- people and entity ids (P, W) ----------
+-- Both sessions of December started to differ in ways the hash could not name: the
+-- people COUNT went apart (Dec 23) or a train drifted while it still agreed (Dec 12).
+-- P splits the count by the state each person is in and hashes who they are (ids), where
+-- they live (home) and where they are or go (tgt), each in id order, so the first stamp
+-- that differs says which of those did. W carries the highest entity id of each kind: a
+-- jump on one side only is an entity only that side made. Ids are reused, so it is a
+-- high-water mark. Read-only, never part of the world hash. ms is what the walk cost.
+local PM, PA = 2147483647, 48271
+function CM.diagWorldStamp(stamp, now)
+	if not CM.diagOn() then return end
+	local t0 = os.clock()
+	local CT = api.type.ComponentType
+	local get = api.engine.getComponent
+	local states = { { "bld", CT.SIM_ENTITY_AT_BUILDING }, { "mov", CT.SIM_ENTITY_MOVING }, { "idle", CT.SIM_ENTITY_IDLE },
+	                 { "term", CT.SIM_ENTITY_AT_TERMINAL }, { "veh", CT.SIM_ENTITY_AT_VEHICLE } }
+	local ids, n = {}, { none = 0 }
+	for _, s in ipairs(states) do n[s[1]] = 0 end
+	api.engine.forEachEntityWithComponent(function(id) ids[#ids + 1] = id end, CT.SIM_PERSON)
+	table.sort(ids)
+	local hId, hHome, hTgt = 1, 1, 1
+	for _, id in ipairs(ids) do
+		local state = "none"
+		for _, s in ipairs(states) do
+			if get(id, s[2]) ~= nil then state = s[1]; break end
+		end
+		n[state] = n[state] + 1
+		local sp = get(id, CT.SIM_PERSON)
+		local home = sp and sp.destinations and tonumber(sp.destinations[1]) or -1
+		local tgt = sp and tonumber(sp.targetOrAtEntity) or -1
+		hId = (hId * PA + id) % PM
+		hHome = ((hHome * PA + id) % PM * PA + home) % PM
+		hTgt = ((hTgt * PA + id) % PM * PA + tgt) % PM
+	end
+	local function hex(h) return string.format("%08x", h) end
+	CM.diag("P", "t", stamp, "at", now, "n", #ids, "bld", n.bld, "mov", n.mov, "idle", n.idle, "term", n.term,
+		"veh", n.veh, "none", n.none, "ids", hex(hId), "home", hex(hHome), "tgt", hex(hTgt),
+		"ms", math.floor((os.clock() - t0) * 1000 + 0.5))
+	local w = CM.diagWorldIds or {}
+	CM.diag("W", "t", stamp, "at", now, "town", w.town, "maxcon", w.con, "maxedge", w.edge, "maxperson", ids[#ids] or 0)
 end
 end
