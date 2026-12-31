@@ -317,16 +317,34 @@ function CM.drainVehCap()
 	end
 end
 
--- DIAGNOSTICS, OFF BY DEFAULT (2026-09-23). watchDepartures and watchTrains
+-- DIAGNOSTICS, ON WHILE CHEAP (2026-12-31; off by default since 2026-09-23). watchDepartures and watchTrains
 -- below only LOG: nothing they read feeds a command, the queue, the hash or a
 -- key. They ran on every update anyway -- a depot query, a MOVE_PATH read per
 -- train, and every 300 ticks a read of EVERY vehicle on the map -- which is
 -- where a big map's steady update cost and its once-a-window hitch sat.
--- `watch_trains=1` in tpf2_slice.cfg turns both on again (within ~5 s) for
--- the next desync hunt; switching off drops their state, so switching on
--- again starts clean instead of logging stale departures.
+-- But a desync's logs are only useful if both players had them on, and nobody edits
+-- a file before the session that goes wrong. So with no `watch_trains` in
+-- tpf2_slice.cfg they run once the world hash has listed the trains (another player
+-- is in), and stop for this load when they average over K.VEH_WATCH_MS per update.
+-- `watch_trains=1` keeps them on whatever they cost, `0` off. Switching off drops
+-- their state, so switching on again starts clean instead of logging stale departures.
+K.VEH_WATCH_MS = 2
+K.VEH_WATCH_WINDOW = 300   -- updates per average: one train-list refresh in each
+function CM.vehWatchCost(ms)
+	local w = CM.vehWatchSpent or { n = 0, sum = 0 }
+	CM.vehWatchSpent = w
+	w.n, w.sum = w.n + 1, w.sum + ms
+	if w.n < K.VEH_WATCH_WINDOW then return end
+	CM.vehWatchSpent = nil
+	if w.sum / w.n > K.VEH_WATCH_MS and CM.cfgFlag("watch_trains", nil) == nil then
+		CM.vehWatchDear = true
+		log(string.format("TRAIN watch: %.1f ms per update, over %d ms -- off until the next load (watch_trains=1 in tpf2_slice.cfg keeps it on)",
+			w.sum / w.n, K.VEH_WATCH_MS))
+	end
+end
 function CM.vehWatchOn()
-	local on = CM.cfgFlag("watch_trains", false)
+	local on = CM.cfgFlag("watch_trains", nil)
+	if on == nil then on = CM.diagRailIds ~= nil and not CM.vehWatchDear and CM.diagOn() end
 	if not on and CM.vehWatchWasOn then
 		CM.depotSince = nil
 		CM.trainWatch = { list = {}, last = {}, at = -1e9, off = false }
@@ -385,7 +403,8 @@ function CM.watchTrains()
 		W.at = CM.ticks
 		local list, ok = {}, pcall(function()
 			local rail = api.type.enum.Carrier.RAIL
-			local t = game.interface.getEntities({ radius = 999999 }, { type = "VEHICLE" }) or {}
+			-- the world hash's train list when there is one: no scan of every vehicle
+			local t = CM.diagRailIds or game.interface.getEntities({ radius = 999999 }, { type = "VEHICLE" }) or {}
 			for _, vid in pairs(t) do
 				local tv = api.engine.getComponent(vid, api.type.ComponentType.TRANSPORT_VEHICLE)
 				if tv and tv.carrier == rail then list[#list + 1] = vid end

@@ -1104,10 +1104,12 @@ function data()
 			-- DIAG TRAIN: halts outside stations, always on (diag.lua; diag_train_every)
 			if CM.diagTrainTick then pcall(CM.diagTrainTick) end
 			lap = CM.perfLane("diag_trains", lap)
-			-- diagnostics only, off unless watch_trains=1 (vehicles.lua CM.vehWatchOn)
+			-- diagnostics only, on while cheap (vehicles.lua CM.vehWatchOn)
 			if CM.vehWatchOn() then
+				local w0 = os.clock()
 				CM.watchDepartures()
 				CM.watchTrains()
+				CM.vehWatchCost((os.clock() - w0) * 1000)
 			end
 			lap = CM.perfLane("watch", lap)
 			CM.drainVehCap()

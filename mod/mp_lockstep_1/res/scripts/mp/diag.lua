@@ -143,7 +143,7 @@ function CM.diagHeader()
 	CM.diag("HDR", "v", K.DIAG_VERSION, "mod", CM.diagModVersion(), "build", CM.diagBuildId(), "side", K.INSTANCE or "?",
 		"peer", K.PEER or "?", "mode", CM.cmMode or "?", "now", CM.diagNow(),
 		"wall", os.date("%Y-%m-%dT%H:%M:%S"), "diag", CM.diagOn(),
-		"watch_trains", CM.cfgFlag and CM.cfgFlag("watch_trains", false) or false,
+		"watch_trains", CM.cfgFlag and CM.cfgFlag("watch_trains", "auto"),
 		"train_every", CM.diagTrainEvery())
 end
 
@@ -221,8 +221,8 @@ end
 -- ---------- train halts (TRAIN, TS) ----------
 -- The Nov 30 / Dec 3 playtests: each player saw trains of both companies block
 -- each other in their own game, while the logs had no train state at all
--- (watch_trains, the step-exact watcher in vehicles.lua, is off by default: it
--- reads every train's path on EVERY update). This is the always-on, cheaper cut:
+-- (watch_trains, the step-exact watcher in vehicles.lua, reads every train's path
+-- on EVERY update and stops itself on a big map). This is the always-on, cheaper cut:
 --   * the train list comes from the world hash (CM.diagRailIds, hash.lua), so
 --     there is no extra scan of every vehicle on the map;
 --   * every diag_train_every updates (default 10, about 2 s at speed 1) each train

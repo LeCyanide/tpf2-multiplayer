@@ -239,7 +239,7 @@ def main():
               f.get("build") == mod_build_id.of_tree(), f)
         check("HDR: side and peer", f.get("side") == "a" and f.get("peer") == "b", f)
         check("HDR: mode", f.get("mode") == "companies", f)
-        check("HDR: switches", f.get("diag") == "1" and f.get("watch_trains") == "0", f)
+        check("HDR: switches", f.get("diag") == "1" and f.get("watch_trains") == "auto", f)
         check("HDR: game time", f.get("now") == "17748.0", f)
 
     check("HDR: every mp/*.lua is in the build id",
