@@ -77,6 +77,7 @@ CM.cmMyCompany  = nil        -- the company this machine's HUMAN entity plays ri
 CM.cmCompanyPid = {}         -- [cid] = engine player entity on this machine
 CM.cmExpectedCompany = {}    -- conKey -> origin company of a construction replay about to land here
 CM.cmExpectedBal0    = {}    -- conKey -> our balance right before that replay was applied
+CM.cmExpectedBal1    = {}    -- conKey -> our balance right after it, when it was charged at once
 CM.cmOriginCompany   = {}    -- derived: letter -> company, for the cursors
 CM.cmRoster          = {}    -- derived: sorted company ids
 CM.cmBooted     = false      -- the save / lobby file has been read for this load
@@ -647,6 +648,14 @@ function CM.cmInterestTick()
 		end
 	end
 end
+-- Our balance right after a build, read in its own callback: the engine answers inside
+-- sendCommand, so no income falls between the two reads. Read ticks later instead,
+-- income hid part of the price (Dec 12, t=31680: 18,897 short). nil when nothing was
+-- charged yet -- the caller then reads the balance when the build has landed.
+function CM.cmBalAfter(bal0)
+	local bal1 = bal0 and CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
+	return bal1 and bal1 < bal0 and bal1 or nil
+end
 -- Transfer `cost` from company cid to us (refund local, charge the company).
 function CM.cmTransferCost(cid, cost, what)
 	if CM.cmMode ~= "companies" or not cid or cid == CM.cmMyCompany then return end
@@ -713,6 +722,9 @@ function CM.cmSettleBuild(c, res, success, what)
 			end
 		end
 	end)
+	-- DIAG COST: the proposal's own cost figure (no balance snapshot on this path)
+	pcall(CM.diag, "COST", "op", what, "key", c.seq, "id", nil, "origin_co", cid, "me_co", CM.cmMyCompany,
+		"cost", cost, "action", (cost and cost > 0) and "moved" or "skip_nonpositive")
 	if cost and cost > 0 then CM.cmTransferCost(cid, cost, what) end
 end
 CM.CM_OWNED_TYPES = { "CONSTRUCTION", "VEHICLE", "LINE", "BASE_EDGE", "BASE_NODE", "STATION_GROUP", "STATION", "SIGNAL" }
@@ -925,6 +937,8 @@ function CM.cmLocalSwitch(cid)
 	CM.cmCompanyPid[cid] = human
 	CM.cmMyCompany = cid
 	CM.cmRepairAt = (CM.ticks or 0) + 25
+	pcall(CM.diag, "LOC", "kind", "SWITCH", "from_co", old, "to_co", cid, "tick", CM.ticks,
+		"moved_mine", #mine, "moved_theirs", #theirs, "wallet_ok", okW)
 	CM.cmNote(string.format("you now play %s (%d + %d entities moved; wallet %s/%s <-> %s/%s%s)", CM.cmNameOf(cid), #mine, #theirs,
 		tostring(bh), tostring(lh), tostring(bo), tostring(lo), okW and "" or " -- wallet swap FAILED"))
 	CM.cmApplyNames()

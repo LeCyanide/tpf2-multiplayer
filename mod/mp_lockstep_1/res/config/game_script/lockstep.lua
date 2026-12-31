@@ -532,6 +532,9 @@ CM.recoveryWorldHash = worldHash
 -- ---------- runtime files: append/read, instance detection, wire broadcast ----------
 -- Lives in res/scripts/mp/io.lua.
 CM.boot("mp.io")
+-- ---------- DIAG lines: parseable desync diagnostics, compared offline ----------
+-- Lives in res/scripts/mp/diag.lua (see the header there).
+CM.boot("mp.diag")
 -- ---------- multi-company mode (opt-in; co-op is the default and is untouched) ----------
 -- Lives in res/scripts/mp/companies.lua (see the header there).
 CM.boot("mp.companies")
@@ -853,6 +856,10 @@ local function checkHash(now)
 		if dt > pf.max then pf.max = dt; CM.hashPartsWorst = CM.hashPartsMs end
 		CM.perfHash = pf
 	end
+	-- DIAG TS: every train's halt state at this stamp's sim time (diag.lua)
+	if CM.diagTrainStamp then pcall(CM.diagTrainStamp, stamp, now) end
+	-- DIAG P, W: the people breakdown and the entity-id markers at this stamp
+	pcall(CM.diagWorldStamp, stamp, now)
 	if not sawCrossing then
 		CM.dashLastDetail = detail
 		log(string.format("hash t=%d: this game entered that interval at %.1f rather than crossing its start (a load) -- the sample is not comparable with anyone else's and is not published", stamp, now))
@@ -1006,6 +1013,9 @@ function data()
 				pcall(CM.cmEnsure)
 				pcall(CM.cmJoinTick, CM.peerSeen and not CM.catchingUp2 and (CM.behindBy or 0) <= 2)
 				pcall(CM.cmLeaveTick)
+				-- DIAG HDR: from the sim only (the GUI state runs detectInstance too), once
+				-- cmEnsure has settled the real mode; again if the letter changes
+				if CM.diagHdrSide ~= K.INSTANCE then CM.diagHdrSide = K.INSTANCE; pcall(CM.diagHeader) end
 				if CM.feeTick then pcall(CM.feeTick) end                   -- companies: the leader settles station fees when a month ends
 				-- WORLD INTEGRITY, once per load: a road edge without its
 				-- TransportNetwork component is a half-built leftover of a failed
@@ -1091,10 +1101,15 @@ function data()
 			CM.shipParkedBuys()
 			CM.pollVehKeys()
 			lap = CM.perfLane("vehicles", lap)
-			-- diagnostics only, off unless watch_trains=1 (vehicles.lua CM.vehWatchOn)
+			-- DIAG TRAIN: halts outside stations, always on (diag.lua; diag_train_every)
+			if CM.diagTrainTick then pcall(CM.diagTrainTick) end
+			lap = CM.perfLane("diag_trains", lap)
+			-- diagnostics only, on while cheap (vehicles.lua CM.vehWatchOn)
 			if CM.vehWatchOn() then
+				local w0 = os.clock()
 				CM.watchDepartures()
 				CM.watchTrains()
+				CM.vehWatchCost((os.clock() - w0) * 1000)
 			end
 			lap = CM.perfLane("watch", lap)
 			CM.drainVehCap()

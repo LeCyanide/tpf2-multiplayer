@@ -630,7 +630,7 @@ CM.execConX = function(c)
 		end
 
 		CM.expectedCons[key] = true
-		if c.company and CM.cmMode == "companies" then CM.cmExpectedCompany[key] = tonumber(c.company); CM.cmEnsure(); CM.cmExpectedBal0[key] = CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
+		if c.company and CM.cmMode == "companies" then CM.cmExpectedCompany[key] = tonumber(c.company); CM.cmEnsure(); CM.cmExpectedBal0[key] = CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany]); CM.cmExpectedBal1[key] = nil
 			CM.cmLog(string.format("CM: CONX bal0 snapshot key=%s mePid=%s bal0=%s", key, tostring(CM.cmCompanyPid[CM.cmMyCompany]), tostring(CM.cmExpectedBal0[key]))) end
 		-- Context: nil, like the one native placement that has APPLIED (probe
 		-- E2c). buildContext() forces checkTerrainAlignment=false; the UI's
@@ -710,6 +710,7 @@ CM.execConX = function(c)
 			local built, newId = pcall(game.interface.buildConstruction, tostring(c.file), params, t)
 			if built and newId then
 				pcall(function() game.interface.setPlayer(newId, api.engine.util.getPlayer()) end)
+				if CM.cmExpectedBal0[key] then CM.cmExpectedBal1[key] = CM.cmBalAfter(CM.cmExpectedBal0[key]) end
 			else
 				CM.expectedCons[key] = nil
 				if c.origin == K.INSTANCE then
@@ -1071,6 +1072,8 @@ CM.execConX = function(c)
 					end
 				end)
 			end
+			-- after the clears above: the player who placed it pays for those too
+			if success and CM.cmExpectedBal0[key] then CM.cmExpectedBal1[key] = CM.cmBalAfter(CM.cmExpectedBal0[key]) end
 			if not success then
 				CM.expectedCons[key] = nil
 				-- Dump what we actually submitted. A depot replay that fails with

@@ -869,6 +869,9 @@ function CM.lineApplyNow(lid, c)
 	local asked = CM.lineAssignRequest(lid, c)
 	local cargo = CM.lineCargoRequest(lid, c)
 	local cmd = api.cmd.make.updateLine(lid, lineObj)
+	-- DIAG LOC: applied here before the stamp; peers apply it at the stamp
+	pcall(CM.diag, "LOC", "kind", "LUPDATE_EARLY", "key", c.key, "line", lid,
+		"tick", CM.ticks, "stops", n)
 	if asked then CM.lineAssignDone() end
 	if cargo then CM.lineCargoDone() end
 	api.cmd.sendCommand(cmd, function(res, success)

@@ -24,6 +24,9 @@ local EPOCH = 946684800 -- 2000-01-01 UTC; independent of the host's clock.
 -- pinned to that second: at any sim time T every instance has run exactly the
 -- ticks <= T, which is what makes comparing a hash at a stamp meaningful.
 local UPDATE_GRID = 1
+-- DIAG NTG every this many virtual seconds: the seed and how often a load replaced our
+-- state. The update grid is the same on every instance, so equal t compares directly.
+local DIAG_EVERY = 48
 -- A bound so a state from far in the past cannot spin. Both sides compute the
 -- same jump from the same saved tick and the same sim clock, so it stays equal.
 local MAX_CATCHUP_TICKS = 600
@@ -62,6 +65,7 @@ function M.wrap(script, id, options)
 	assert(type(script) == "table", "game script must return a table")
 	local out = copy(script)
 	local seed, lastUpdate = hash(id), nil
+	local echoes, rewinds, restores = 0, 0, 0
 	local rawDate = os.date
 	local collections = options.naturalTownGrowth and require("natural_town_growth/collections") or nil
 	local function simTime()
@@ -164,6 +168,9 @@ function M.wrap(script, id, options)
 			while at <= tick do
 				result = pack(invokeAt(at, script.update, ...))
 				lastUpdate = at
+				if at % DIAG_EVERY == 0 then
+					print(string.format("[mpdet] DIAG NTG id=%s t=%d seed=%.0f restores=%d rewinds=%d", id, at, seed, restores, rewinds))
+				end
 				at = at + UPDATE_GRID
 			end
 			if result then return unpackRange(result, 1, result.n) end
@@ -198,7 +205,6 @@ function M.wrap(script, id, options)
 		echoed = {seed = seed, lastUpdate = lastUpdate}
 		return saved
 	end
-	local echoes, rewinds = 0, 0
 	out.load = function(saved, ...)
 		local meta = type(saved) == "table" and saved[KEY]
 		if meta and echoed and meta.seed == echoed.seed and meta.lastUpdate == echoed.lastUpdate then
@@ -228,7 +234,7 @@ function M.wrap(script, id, options)
 			end
 			return
 		end
-		echoed, echoes = nil, 0
+		echoed, echoes, restores = nil, 0, restores + 1
 		seed, lastUpdate = hash(id), anchorTick()
 		local payload = saved
 		if meta then

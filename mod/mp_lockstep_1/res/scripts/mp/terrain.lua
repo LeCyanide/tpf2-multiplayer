@@ -69,9 +69,17 @@ function CM.execTerrain(c)
 		ctx.gatherBuildings = false
 		ctx.gatherFields = false
 		ctx.player = api.engine.util.getPlayer()
+		-- companies: the engine charges ctx.player, so name the company that made the
+		-- edit. With our own player here each game charged ITS company (2026-12-31).
+		-- A company with no player yet still gets the edit: a wrong wallet beats a
+		-- different world.
+		local paid, perr = pcall(CM.cmRoadPlayer, c, ctx)
+		if not paid then log("EXEC TERRAIN seq=" .. seq .. ": charged to our own company -- " .. tostring(perr)) end
+		local _, costLog = pcall(CM.diagCostWatch, "TERRAIN", seq, tonumber(c.company))
 		api.cmd.sendCommand(api.cmd.make.buildProposal(api.type.SimpleProposal.new(), ctx, false), function(_, success)
 			log(string.format("EXEC TERRAIN seq=%s from %s: carrier %s", seq, origin,
 				success and "applied" or "REJECTED -- the terrain here now differs"))
+			pcall(costLog, success and "charged" or "rejected")
 			-- STRICT, originator only: the slice holds the terrain tool (its wait
 			-- flag) from the cancelled commit until the replay has APPLIED, and
 			-- this callback is the first moment that is true. A second, empty

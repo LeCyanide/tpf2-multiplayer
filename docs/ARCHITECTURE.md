@@ -227,6 +227,7 @@ All runtime files are in the data folder, `%LOCALAPPDATA%\tpf2mp\data\` (the env
 | `mp_company_map.txt` | mod | other mods (Big Maps minimap) | `me=<company>`, then `<company>=<entity>=<name>=<style class>=<RRGGBB>` |
 | `tpf2_steam.txt` | bridge | mod | this machine's SteamID64: the player key in `CMJOIN` |
 | `mp_company_<L>.log` | mod | people | companies, crossing and plan decisions |
+| `mp_diag_<L>.log` | mod, unless `diag_desync=0` | people | the `DIAG` lines, compared offline between the two sides ([TESTING.md](TESTING.md#diag-lines)) |
 | `tpf2_bridge.log` | bridge | people; forwarded to the host's merged lobby log | connection events and every line sent and received (first 200 characters) |
 | `tpf2_slice.log` | slice | people | captures, decodes, cancels |
 | `tpf2_names.txt` | menu | menu | the player and lobby names typed in the panel |

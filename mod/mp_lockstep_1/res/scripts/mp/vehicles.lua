@@ -317,16 +317,34 @@ function CM.drainVehCap()
 	end
 end
 
--- DIAGNOSTICS, OFF BY DEFAULT (2026-09-23). watchDepartures and watchTrains
+-- DIAGNOSTICS, ON WHILE CHEAP (2026-12-31; off by default since 2026-09-23). watchDepartures and watchTrains
 -- below only LOG: nothing they read feeds a command, the queue, the hash or a
 -- key. They ran on every update anyway -- a depot query, a MOVE_PATH read per
 -- train, and every 300 ticks a read of EVERY vehicle on the map -- which is
 -- where a big map's steady update cost and its once-a-window hitch sat.
--- `watch_trains=1` in tpf2_slice.cfg turns both on again (within ~5 s) for
--- the next desync hunt; switching off drops their state, so switching on
--- again starts clean instead of logging stale departures.
+-- But a desync's logs are only useful if both players had them on, and nobody edits
+-- a file before the session that goes wrong. So with no `watch_trains` in
+-- tpf2_slice.cfg they run once the world hash has listed the trains (another player
+-- is in), and stop for this load when they average over K.VEH_WATCH_MS per update.
+-- `watch_trains=1` keeps them on whatever they cost, `0` off. Switching off drops
+-- their state, so switching on again starts clean instead of logging stale departures.
+K.VEH_WATCH_MS = 2
+K.VEH_WATCH_WINDOW = 300   -- updates per average: one train-list refresh in each
+function CM.vehWatchCost(ms)
+	local w = CM.vehWatchSpent or { n = 0, sum = 0 }
+	CM.vehWatchSpent = w
+	w.n, w.sum = w.n + 1, w.sum + ms
+	if w.n < K.VEH_WATCH_WINDOW then return end
+	CM.vehWatchSpent = nil
+	if w.sum / w.n > K.VEH_WATCH_MS and CM.cfgFlag("watch_trains", nil) == nil then
+		CM.vehWatchDear = true
+		log(string.format("TRAIN watch: %.1f ms per update, over %d ms -- off until the next load (watch_trains=1 in tpf2_slice.cfg keeps it on)",
+			w.sum / w.n, K.VEH_WATCH_MS))
+	end
+end
 function CM.vehWatchOn()
-	local on = CM.cfgFlag("watch_trains", false)
+	local on = CM.cfgFlag("watch_trains", nil)
+	if on == nil then on = CM.diagRailIds ~= nil and not CM.vehWatchDear and CM.diagOn() end
 	if not on and CM.vehWatchWasOn then
 		CM.depotSince = nil
 		CM.trainWatch = { list = {}, last = {}, at = -1e9, off = false }
@@ -385,7 +403,8 @@ function CM.watchTrains()
 		W.at = CM.ticks
 		local list, ok = {}, pcall(function()
 			local rail = api.type.enum.Carrier.RAIL
-			local t = game.interface.getEntities({ radius = 999999 }, { type = "VEHICLE" }) or {}
+			-- the world hash's train list when there is one: no scan of every vehicle
+			local t = CM.diagRailIds or game.interface.getEntities({ radius = 999999 }, { type = "VEHICLE" }) or {}
 			for _, vid in pairs(t) do
 				local tv = api.engine.getComponent(vid, api.type.ComponentType.TRANSPORT_VEHICLE)
 				if tv and tv.carrier == rail then list[#list + 1] = vid end
@@ -525,7 +544,7 @@ function CM.pollVehKeys()
 			registerVehKey(p.key, fresh[1])
 			shipVehicleName(p.key, fresh[1])
 			-- companies mode: a remote company's purchase landed on our player;
-			-- hand the vehicle over and move the cost (balance delta since apply).
+			-- hand the vehicle over and move the cost (balance delta across the buy).
 			if p.company and CM.cmMode == "companies" then
 				-- A vehicle ON A LINE inherits its line's owner; setPlayer on it
 				-- trips a FATAL engine assert (interface.cpp:2340, seen live). The
@@ -538,7 +557,8 @@ function CM.pollVehKeys()
 				end)
 				if onALine then CM.cmLog(string.format("CM: vehicle %d is on a line -> follows its line, setPlayer skipped", fresh[1]))
 				else CM.cmReassignEntity(fresh[1], p.company, "vehicle") end
-				local nowBal = CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
+				local nowBal = p.bal1 or CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
+				pcall(CM.diagCostDecision, "VBUY", p.key, fresh[1], p.company, p.bal0, nowBal)
 				if p.bal0 and nowBal then CM.cmTransferCost(p.company, p.bal0 - nowBal, "VBUY " .. p.key) end
 			end
 			resolved[#resolved + 1] = i
@@ -564,15 +584,10 @@ function forgetVehicle(vid)
 	CM.primedVeh[vid] = nil
 end
 
-local function expectVehicle(key, depotChild, company, hint, bal0)
-	-- companies mode: remember the origin company and our balance BEFORE the
-	-- purchase lands, so the bind step can hand the vehicle over and move the
-	-- exact cost (balance delta) to that company.
-	-- (a caller that bought as our own player passes the balance from before its buy)
-	if bal0 == nil then
-		bal0 = (company and CM.cmMode == "companies") and CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany]) or nil
-	end
-	pendingVehKeys[#pendingVehKeys + 1] = { key = key, depot = depotChild, since = CM.gameTime() or 0, company = company, bal0 = bal0, hint = hint }
+-- companies mode: the origin company and our balance before and after the buy, so the
+-- bind step can hand the vehicle over and move what we paid to that company.
+local function expectVehicle(key, depotChild, company, hint, bal0, bal1)
+	pendingVehKeys[#pendingVehKeys + 1] = { key = key, depot = depotChild, since = CM.gameTime() or 0, company = company, bal0 = bal0, bal1 = bal1, hint = hint }
 end
 
 -- The host's own buy is shipped one tick LATE, on purpose: once the new
@@ -1258,7 +1273,7 @@ function CM.execVBuy(c)
 				log(string.format("EXEC VBUY seq=%s: make.buyVehicle refused: %s", tostring(seq), tostring(cmd)))
 				return
 			end
-			local bal0 = retry and CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany]) or nil
+			local bal0 = (company and CM.cmMode == "companies") and CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany]) or nil
 			local sentTick = CM.ticks
 			api.cmd.sendCommand(cmd, function(res, success)
 				log(string.format("EXEC VBUY seq=%s origin=%s at=%s construction=%d depot=%s parts=%d success=%s%s step=%d +%d ticks",
@@ -1274,7 +1289,9 @@ function CM.execVBuy(c)
 						if type(r) == "number" then nid = r elseif r ~= nil then nid = tonumber(tostring(r)) end
 					end)
 					if not (nid and nid > 0) then nid = nil end
-					expectVehicle(key, depot, company, nid, bal0)
+					-- bought as the company itself: we paid nothing, so nothing moves
+					local bal1 = who ~= me and bal0 or CM.cmBalAfter(bal0)
+					expectVehicle(key, depot, company, nid, bal0, bal1)
 				elseif not retry and who ~= me then
 					log(string.format("EXEC VBUY seq=%s: company %s could not pay for it here -- buying as our own player and handing it over",
 						tostring(seq), tostring(company)))

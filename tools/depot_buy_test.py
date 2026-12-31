@@ -4,15 +4,22 @@ Lua 5.2, mocked engine boundary; no installation or game commands.
 """
 from pathlib import Path
 import os
+import re
 import lupa.lua52 as lupa
 
 ROOT = Path(__file__).resolve().parents[1]
 source = Path(os.environ.get("TPF2_VEHICLES_LUA", ROOT / "mod/mp_lockstep_1/res/scripts/mp/vehicles.lua")).read_text(encoding="utf-8")
 
 
+BAL_AFTER = re.search(r"^function CM\.cmBalAfter\(.*?^end$", (ROOT / "mod/mp_lockstep_1/res/scripts/mp/companies.lua")
+                      .read_text(encoding="utf-8"), re.S | re.M).group(0)
+
+
 def runtime():
     lua = lupa.LuaRuntime(unpack_returned_tuples=True)
     lua.globals().SOURCE = source
+    # the REAL CM.cmBalAfter
+    lua.execute("function BAL_AFTER(CM) " + BAL_AFTER + " return CM.cmBalAfter end")
     return lua.execute(r'''
 local world, nearby, all, sent, logs = {}, {}, {}, {}, {}
 local scans = 0
@@ -65,6 +72,31 @@ function H.assign(stop)
   K.VLINE_RETRY_STEPS=5
   CM.lineIdFor=function(key) return key=="b:32" and 800 or nil end
   CM.execVehCmd({op="VLINE",origin="a",armed=1,seq=4,at=100,key="s:700",line="b:32",stop=stop})
+end
+-- a buy for company 1 on a game that plays company 2 (player 1); returns what was moved
+function H.companyBuy(refused, drift)
+  local bal, moved, log2 = { [1]=100000, [2]=0 }, 0, {}
+  CM.cmMode, CM.cmMyCompany, CM.cmCompanyPid = "companies", 2, { [1]=2, [2]=1 }
+  CM.cmEnsure=function() end
+  CM.cmBalance=function(pid) return bal[pid] end
+  CM.cmBalAfter=BAL_AFTER(CM)
+  CM.cmReassignEntity=function() end
+  CM.cmTransferCost=function(cid, cost) log2[#log2+1]=cost; if cost > 0 then moved=moved+cost end end
+  H.companyBuyLog=function() return table.concat(log2, ",") end
+  api.type.ComponentType.TRANSPORT_VEHICLE=2
+  api.type.enum={TransportVehicleState={IN_DEPOT=1}}
+  api.engine.system={transportVehicleSystem={getVehiclesWithState=function() return {700} end}}
+  world[700]={depot=101}
+  api.cmd.sendCommand=function(cmd,cb)
+    local ok = not (refused and cmd.who == 2)
+    if ok then bal[cmd.who]=bal[cmd.who]-5000 end
+    cb({resultEntity=700}, ok)
+  end
+  CM.execVBuy({op="VBUY",origin="b",armed=1,seq=9,at=100,x=10,y=20,file="depot/train.con",company=1})
+  bal[1]=bal[1]+drift
+  CM.pollVehKeys()
+  assert(CM.vehKeyOf[700] == "b:9", "the vehicle was never keyed")
+  return moved
 end
 function H.stop() return sent[#sent] and sent[#sent].stop end
 return H
@@ -169,11 +201,21 @@ def assignment_diagnostic():
             assert h.CM.retryQueue is None, "explicit stop must not fall back"
 
 
+def company_buy_cost():
+    # company 1 buys on company 2's game. Our wallet moves by 900 between the buy and the
+    # step the vehicle gets its key: neither that income nor that cost is the price.
+    for refused, drift, want in [(False, -900, 0), (False, 900, 0), (True, 900, 5000), (True, -900, 5000)]:
+        h = runtime()
+        h.add(100, "depot/train.con", 10, 20, 101, True)
+        assert h.companyBuy(refused, drift) == want, (refused, drift, h.companyBuyLog(), h.logs())
+
+
 if __name__ == "__main__":
     for name, test in [("offset geometry, origin and peer, cached batch", offset),
                        ("stale/reused registry entry", stale), ("nearby order and position/type filtering", nearby_order),
                        ("missing, invalid and ambiguous depot", invalid), ("replacement invalidates cache", replacement),
                        ("uncancelled origin never buys twice", uncancelled),
                        ("a position the wire rounds across a 0.1 m key still finds its depot", wire_rounding),
+                       ("a company's buy moves its price and nothing else", company_buy_cost),
                        ("line failure records destination and preserves explicit stop", assignment_diagnostic)]:
         check(name, test)

@@ -18,6 +18,7 @@ that builds the proposal at once, and checks:
     python tools/survivor_diff_test.py
 """
 import os
+import re
 import sys
 
 import lupa.lua52 as lupa
@@ -38,8 +39,11 @@ def check(name, cond, extra=""):
 L = lupa.LuaRuntime(unpack_returned_tuples=True)
 L.globals().CONX_SRC = open(CONX, encoding="utf-8").read()
 L.globals().FILE = FILE
+L.globals().BAL_AFTER = re.search(r"^function CM\.cmBalAfter\(.*?^end$", open(os.path.join(os.path.dirname(CONX), "companies.lua"),
+                                  encoding="utf-8").read(), re.S | re.M).group(0)
 H = L.execute(r'''
 local logs = {}
+local H = {}
 local world = {}      -- id -> { kind = "CONSTRUCTION"|"ASSET_GROUP", x, y, player }
 local bulldozed = {}
 local built = 0
@@ -73,6 +77,7 @@ api = setmetatable({
     sendCommand = function(cmd, cb)
       built = built + 1
       world[BID] = { kind = "CONSTRUCTION", x = 100, y = 100, player = ME, file = FILE }
+      if H.bal then H.bal = H.bal - 1000 end
       cb({ resultEntities = { BID }, resultProposalData = { costs = 1000 } }, true)
     end,
   },
@@ -89,7 +94,7 @@ game = { interface = {
     return out
   end,
   getEntity = function(id) local w = world[id]; return w and { position = { w.x, w.y }, params = {} } end,
-  bulldoze = function(id) bulldozed[#bulldozed + 1] = id; world[id] = nil end,
+  bulldoze = function(id) bulldozed[#bulldozed + 1] = id; world[id] = nil; if H.bal then H.bal = H.bal - 200 end end,
 } }
 local K = setmetatable({ INSTANCE = "a", SURV_INNER = 10 }, { __index = function() return nil end })
 local CM = setmetatable({ expectedCons = {}, cmExpectedCompany = {}, cmExpectedBal0 = {}, expectedDemolish = {}, consByKey = {}, conBal0 = {}, ticks = 0 },
@@ -117,13 +122,27 @@ function CM.deserParams(pstr)
   return nil, "not a table"
 end
 assert(load(CONX_SRC, "@conx.lua"))()(CM, K, log)
-local H = { CM = CM }
+H.CM = CM
 function H.reset() world = {}; bulldozed = {}; logs = {}; built = 0; CM.conxBusy = false end
 function H.town(id, x, y, kind) world[id] = { kind = kind or "CONSTRUCTION", x = x, y = y } end
 function H.conx(survivors, srad, params)
   CM.execConX({ op = "CONX", seq = 1, origin = "b", at = 1, file = FILE,
     t = "1,0,0,0,0,1,0,0,0,0,1,0,100,100,0,1", params = params or "{}",
     survivors = survivors, srad = srad, snodes = "", sedges = "", srm = "", spos = "" })
+end
+-- company 1's station replayed on a game that plays company 2; returns what we paid
+function H.companyConx()
+  CM.cmMode, CM.cmMyCompany, CM.cmCompanyPid = "companies", 2, { [2] = ME }
+  CM.cmExpectedBal0, CM.cmExpectedBal1 = {}, {}
+  CM.cmEnsure = function() end
+  CM.cmBalance = function() return H.bal end
+  assert(load(BAL_AFTER, "@companies.lua", "t", { CM = CM }))()
+  H.bal = 50000
+  CM.execConX({ op = "CONX", seq = 1, origin = "b", at = 1, file = FILE, company = 1,
+    t = "1,0,0,0,0,1,0,0,0,0,1,0,100,100,0,1", params = "{}",
+    survivors = "", srad = 300, snodes = "", sedges = "", srm = "", spos = "" })
+  local k = CM.conKey(100, 100)
+  return CM.cmExpectedBal0[k] - (CM.cmExpectedBal1[k] or 1/0)
 end
 function H.nbulldozed() return #bulldozed end
 function H.alive(id) return world[id] ~= nil end
@@ -187,6 +206,13 @@ H.conx("", 300, "{[1]=")
 check("unreadable params: nothing built", H.built() == 0, str(H.built()))
 check("unreadable params: DIVERGENCE logged", "shipped params could not be read -- build SKIPPED (DIVERGENCE" in H.logs(), H.logs()[-300:])
 check("unreadable params: replay queue released", H.CM.conxBusy is False)
+
+# ---- 6. companies: the price is read at the build, with the buildings it cleared
+H.reset()
+H.town(5001, 120, 100)
+H.town(5002, 140, 100)
+paid = H.companyConx()
+check("companies: the wallet right after the build is kept (1000 + two clears of 200)", paid == 1400, str(paid))
 
 print("FAILED: " + ", ".join(fails) if fails else "all passed")
 sys.exit(1 if fails else 0)

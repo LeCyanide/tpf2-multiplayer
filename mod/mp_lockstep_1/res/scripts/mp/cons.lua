@@ -204,6 +204,7 @@ function CM.conKey(x, y) return string.format("%.1f/%.1f", x, y) end
 CM.consByKey    = {}   -- conKey -> { id=, file=, params=<ser string> }
 local expectedEdit = {}   -- conKey -> true: our own replayed edit is about to replace the entity
 CM.expectedEditOwner = {} -- conKey -> the company that owned the edited building (companies mode)
+CM.expectedEditCost = {}  -- conKey -> the DIAG COST writer of the edit (diag.lua diagCostWatch)
 CM.primeQueue   = {}   -- ids from the first poll, classified a few per tick
 
 -- Is the entity the table names still THAT construction? Entity ids are
@@ -300,7 +301,12 @@ function CM.execConU(c)
 		end
 		expectedEdit[key] = true
 		CM.expectedEditOwner[key] = ownerCid
+		-- DIAG COST at the call and at the landing: no transfer is made for an upgrade
+		-- (73 of them moved no wallet gap on 2026-12-12); these lines show who pays
+		local _, costLog = pcall(CM.diagCostWatch, "CONU", c.seq, ownerCid)
+		CM.expectedEditCost[key] = costLog
 		local uok, uerr = pcall(game.interface.upgradeConstruction, rec.id, c.file, params)
+		pcall(costLog, uok and "called" or "rejected")
 		log(string.format("EXEC CONU seq=%s origin=%s at=%s file=%s target=%d ok=%s%s",
 			tostring(c.seq), tostring(c.origin), tostring(c.at), tostring(c.file), rec.id,
 			tostring(uok), uok and "" or (" err=" .. tostring(uerr))))
@@ -308,6 +314,7 @@ function CM.execConU(c)
 			rec.params = (tonumber(c.diff or 0) == 1) and CM.ser(params) or c.params
 		else
 			expectedEdit[key] = nil
+			CM.expectedEditCost[key] = nil
 			-- Which of the two causes? A no-op self-upgrade with the OWN params of
 			-- the entity must succeed on anything the engine will upgrade at all.
 			-- If it fails, the construction itself cannot be upgraded here --
@@ -1562,10 +1569,14 @@ local function landReplayed(id, fn, key, pstr)
 		if ocid then
 			CM.cmExpectedCompany[key] = nil
 			pcall(function() CM.cmReassignConstruction(id, ocid) end)
-			-- R2: the build was charged to OUR wallet; the balance drop since apply is
-			-- the exact cost -> move it to co<ocid>.
-			local bal0 = CM.cmExpectedBal0[key]; CM.cmExpectedBal0[key] = nil
-			local nowBal = CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
+			-- R2: the build was charged to OUR wallet; the balance drop across it is
+			-- the cost -> move it to co<ocid>.
+			local bal0, bal1 = CM.cmExpectedBal0[key], CM.cmExpectedBal1[key]
+			CM.cmExpectedBal0[key], CM.cmExpectedBal1[key] = nil, nil
+			local nowBal = bal1 or CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
+			-- DIAG COST: every input to the move, and why it was skipped (a skip
+			-- used to leave no line: Dec 3, CONX seq=782 on b, ~1.07M never moved)
+			pcall(CM.diagCostDecision, "CON", key, id, ocid, bal0, nowBal, fn)
 			if bal0 and nowBal then pcall(function() CM.cmTransferCost(ocid, bal0 - nowBal, "CON " .. fn) end) end
 		end
 		return true
@@ -1577,6 +1588,8 @@ local function landReplayed(id, fn, key, pstr)
 		-- the replacement landed owned by our player: back to the company that owned it
 		local oc = CM.expectedEditOwner[key]
 		CM.expectedEditOwner[key] = nil
+		pcall(CM.expectedEditCost[key], "landed", id)
+		CM.expectedEditCost[key] = nil
 		if oc and oc ~= CM.cmMyCompany then pcall(function() CM.cmReassignConstruction(id, oc) end) end
 		return true
 	end

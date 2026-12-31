@@ -66,6 +66,8 @@ function CM.readFrom(path, offset)
 	while last > 0 and data:byte(last) ~= 10 do last = last - 1 end
 	if last == 0 then return nil, offset end
 	if last < #data then data = data:sub(1, last) end
+	-- bytes left behind as a partial line, for the DIAG INJ line (inject.lua)
+	CM.readFromTail = size - (offset + #data)
 	return data, offset + #data
 end
 

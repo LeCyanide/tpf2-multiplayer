@@ -109,6 +109,8 @@ function CM.pollInject()
 	-- machine knows which company our actions are for. The lines stay in the file
 	-- and are read once it has (companies.lua CM.cmHoldActions).
 	if CM.cmHoldActions and CM.cmHoldActions() then return end
+	local off0 = CM.injectOffset
+	CM.readFromTail = 0
 	local data, newOff = CM.readFrom(K.INJECT_FILE, CM.injectOffset)
 	CM.injectOffset = newOff
 	local carry = CM.injectCarry
@@ -126,6 +128,14 @@ function CM.pollInject()
 	-- poll -- once: a poll with nothing new ships it as a plain buy.
 	if data and #lines > 0 and lines[#lines]:match("^%s*VBUY%s") then
 		CM.injectCarry = table.remove(lines)
+	end
+	-- DIAG INJ: one line per read that returned data; an "inject: unparsed line"
+	-- after it belongs to this read. tail = bytes of a partial line left for the
+	-- next poll; carry_in/carry_out = a VBUY held over from / to the next poll.
+	if data and CM.diag then
+		pcall(CM.diag, "INJ", "off0", off0, "off1", newOff, "bytes", #data,
+			"lines", #lines - (carry and 1 or 0) + (CM.injectCarry and 1 or 0), "tail", CM.readFromTail or 0,
+			"carry_in", carry ~= nil, "carry_out", CM.injectCarry ~= nil)
 	end
 	-- The held line creations (CM.actionsBlockTick) go LAST, after this read's own
 	-- records, so a VBUY's VBUYLINE stays right behind it. Each is read as it was

@@ -103,6 +103,7 @@ built by `installer\build_msi.ps1` ([installer/README.md](../installer/README.md
 | `tpf2_bridge.log` | data folder | identity, the link, every line sent and received |
 | `tpf2_proxy.log`, `tpf2mp_host.log` | data folder | DLL and plugin loading |
 | `mp_company_<letter>.log` | data folder | companies, crossing and road-plan decisions |
+| `mp_diag_<letter>.log` | data folder, one per session (the next start moves it into the archive) | the `DIAG` lines ([TESTING.md](TESTING.md#diag-lines)), also in stdout |
 | `lockstep_dash_<letter>.txt`, `lockstep_status_<letter>.txt` | data folder | the window's values and recent events |
 | `tpf2_menu.log` | next to `tpf2_menu.dll` | the panel and the lobby launcher |
 | `lobby_proc.log`, `lobby_peers.log` | the lobby folder | the lobby's output; on the host, every player's forwarded logs |

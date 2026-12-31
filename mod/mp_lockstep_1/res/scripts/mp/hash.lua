@@ -222,17 +222,20 @@ CM.vposHist = {}      -- letter -> { {t=, mean=, max=}, ... }
 CM.vposSkipped = 0
 CM.vposDone = {}      -- letter..":"..stamp -> true
 
--- CAPPED AT 200 VEHICLES, FOR GOOD (2026-09-15). The pairing in CM.vposCompare
--- is an all-pairs search, once per other player per stamp, on the sim thread:
--- timed in Lua 5.2 at 26 ms per player for 1,000 vehicles, 108 ms for 2,000 and
--- 446 ms for 4,000. The first time a stamp counts more than K.VPOS_MAX_VEHICLES
+-- CAPPED AT 2,000 VEHICLES, FOR GOOD (200 until 2026-12-31). The cap was set
+-- when CM.vposCompare searched all pairs (26 ms per player for 1,000 vehicles).
+-- Vehicles are paired by key since 2026-09-16, and the nearest-point search left
+-- for a vehicle without one stops at K.VPOS_MAX_SEARCH distances, so what the cap
+-- still bounds is the wire: one LSVPOS line per 30 vehicles, per stamp.
+-- The first time a stamp counts more than K.VPOS_MAX_VEHICLES
 -- -- in our world, or in a peer's (its n=; it is the same save) -- the metric
 -- turns off and stays off: nothing is collected, shipped, received or compared
 -- again, even if vehicles are sold back under the cap. The switch rides in the
 -- save (CM.vposSaveState), so a reload, a resync or a hot joiner's copy of the
 -- world starts with it off. The hash's p detail lane keeps the positions; only
 -- this metric, and the DESYNC vpos it raises, stop.
-K.VPOS_MAX_VEHICLES = 200
+K.VPOS_MAX_VEHICLES = 2000
+K.VPOS_MAX_SEARCH = 40000   -- 200 x 200: the most the old cap allowed
 CM.vposOff = nil      -- the vehicle count that turned the metric off; nil while it runs
 
 function CM.vposCapReached(n, where)
@@ -248,11 +251,13 @@ function CM.vposCapReached(n, where)
 end
 
 -- The switch in the save (lockstep.lua save/load): a world that passed the cap keeps it off.
+-- A count at or under today's cap was saved by a build with the old one: ignored, so the
+-- check comes back, on every game alike (they load the same save).
 -- Load is also the GUI state's per-frame sync, so it stays silent and cheap.
 function CM.vposSaveState() return CM.vposOff end
 function CM.vposLoadState(n)
 	n = tonumber(n)
-	if n and not CM.vposOff then CM.vposOff = n end
+	if n and n > K.VPOS_MAX_VEHICLES and not CM.vposOff then CM.vposOff = n end
 end
 
 local function vposPrune(tbl, keep)
@@ -288,29 +293,40 @@ function CM.vposCompare(stamp, o)
 	for j = 1, #b do if b[j][3] then byKey[b[j][3]] = b[j] end end
 	local sum, mx, over1, over10 = 0, 0, 0, 0
 	local worst = {}
+	local typed = {}
+	local searched, unpaired = 0, 0
 	for i = 1, #a do
 		local ax, ay, ak = a[i][1], a[i][2], a[i][3]
 		local best, pair = nil, ak and byKey[ak] or nil
 		if pair then
 			local dx, dy = pair[1] - ax, pair[2] - ay
 			best = dx * dx + dy * dy
-		else
+		elseif searched + #b <= K.VPOS_MAX_SEARCH then
+			searched = searched + #b
 			for j = 1, #b do
 				local dx, dy = b[j][1] - ax, b[j][2] - ay
 				local d = dx * dx + dy * dy
 				if not best or d < best then best = d; pair = b[j] end
 			end
 		end
-		local d = math.sqrt(best)
-		sum = sum + d
-		if d > mx then mx = d end
-		if d > 1 then
-			over1 = over1 + 1
-			worst[#worst + 1] = { d = d, key = ak, x = ax, y = ay, px = pair and pair[1], py = pair and pair[2], byKey = ak and byKey[ak] ~= nil }
+		if best then
+			local d = math.sqrt(best)
+			sum = sum + d
+			if d > mx then mx = d end
+			if d > 1 then
+				over1 = over1 + 1
+				worst[#worst + 1] = { d = d, key = ak, x = ax, y = ay, px = pair and pair[1], py = pair and pair[2], byKey = ak and byKey[ak] ~= nil }
+			end
+			if d > 10 then over10 = over10 + 1 end
+			typed[#typed + 1] = { carrier = ak and CM.vposCarrier and CM.vposCarrier[ak] or nil, d = d }
+		else
+			unpaired = unpaired + 1
 		end
-		if d > 10 then over10 = over10 + 1 end
 	end
-	local mean = sum / #a
+	local mean = sum / math.max(1, #a - unpaired)
+	-- DIAG VT: the same comparison split by carrier, because the top-3 lines below
+	-- hid up to 90 of 93 drifting vehicles (Dec 3) and say nothing per type
+	if CM.diagVposTypes then pcall(CM.diagVposTypes, stamp, o, typed) end
 	-- the offenders, worst first: which vehicle, on which line, where each side has it
 	table.sort(worst, function(p, q) return p.d > q.d end)
 	for i = 1, math.min(3, #worst) do
@@ -346,8 +362,8 @@ function CM.vposCompare(stamp, o)
 	end
 	CM.vposLast = CM.vposLast or {}
 	CM.vposLast[o] = { mean = mean, max = mx, t = stamp, n = #a }
-	log(string.format("VPOS t=%d vs %s @%.1f: n=%d/%d mean=%.2f m max=%.2f m over1m=%d over10m=%d%s",
-		stamp, o, mine.s, #a, #b, mean, mx, over1, over10, trend))
+	log(string.format("VPOS t=%d vs %s @%.1f: n=%d/%d mean=%.2f m max=%.2f m over1m=%d over10m=%d%s%s",
+		stamp, o, mine.s, #a, #b, mean, mx, over1, over10, unpaired > 0 and (" unpaired=" .. unpaired) or "", trend))
 	-- VEHICLE DRIFT AS A DESYNC. Vehicle positions are not in the verdict
 	-- hash (they round-jitter), so this is the only place the drift is
 	-- caught. Beyond the tolerance it counts as a real desync: bump the
@@ -697,6 +713,11 @@ local function worldHash(now)
 				-- train was 1,150 m away, 2026-09-16). Silent for a vehicle not bound yet.
 				if raw then raw[#raw + 1] = { math.floor((p[1] or p.x or 0) * 10 + 0.5) / 10, math.floor((p[2] or p.y or 0) * 10 + 0.5) / 10,
 					CM.vehKeyOf and CM.vehKeyOf[vid] or (CM.primedVeh and CM.primedVeh[vid] and ("s:" .. tostring(vid))) or nil } end
+				-- the carrier per key, local only: DIAG VT splits the drift by it
+				if raw and carrier ~= nil and raw[#raw][3] then
+					CM.vposCarrier = CM.vposCarrier or {}
+					CM.vposCarrier[raw[#raw][3]] = carrier
+				end
 			end
 		end
 		-- the raw positions feed the drift METRIC (CM.vposShip / CM.vposCompare):
@@ -706,6 +727,10 @@ local function worldHash(now)
 		-- pairs() order is undefined and differs run to run, so BOTH orders are
 		-- imposed here and neither depends on how the engine enumerated them.
 		table.sort(rail, function(a, b) return a.id < b.id end)
+		-- the train list for the DIAG train sampler (diag.lua), so it never scans the map itself
+		local ids = {}
+		for i = 1, #rail do ids[i] = rail[i].id end
+		CM.diagRailIds = ids
 		for i = 1, #rail do tnById[i] = rail[i].name end
 		for i = 1, #rail do tnSorted[i] = rail[i].name end
 		table.sort(tnSorted)
@@ -715,6 +740,7 @@ local function worldHash(now)
 
 	-- constructions: player-owned by content, everything else counted
 	local cons, nt = {}, 0
+	local maxCon, maxEdge = 0, 0   -- DIAG W: the highest entity ids, never hashed
 	pcall(function()
 		local t = game.interface.getEntities({ radius = 999999 },
 			{ type = "CONSTRUCTION", includeData = false }) or {}
@@ -722,6 +748,7 @@ local function worldHash(now)
 			local alive = false
 			pcall(function() alive = api.engine.entityExists(cid) end)
 			if alive then
+				maxCon = math.max(maxCon, tonumber(cid) or 0)
 				local co = api.engine.getComponent(cid, api.type.ComponentType.CONSTRUCTION)
 				local fn = co and co.fileName and tostring(co.fileName) or ""
 				if co and co.transf and CM.isPlayerConstruction(cid, fn) then
@@ -764,6 +791,7 @@ local function worldHash(now)
 	local edges = collectEdges()
 	local egeo, egeoZ = {}, {}
 	for _, eid in ipairs(edges) do
+		maxEdge = math.max(maxEdge, tonumber(eid) or 0)
 		local ok, c = pcall(function()
 			return api.engine.getComponent(eid, api.type.ComponentType.BASE_EDGE)
 		end)
@@ -815,6 +843,7 @@ local function worldHash(now)
 		log(string.format("hash cadence: every %d game units (%d edges)", CM.hashEvery, #edges))
 	end
 
+	CM.diagWorldIds = { town = nt, con = maxCon, edge = maxEdge }
 	local hc = hashList(cons, "|")
 	local he = hashList(egeo, "|")
 	-- The verdict hash covers ONLY the components lockstep controls.

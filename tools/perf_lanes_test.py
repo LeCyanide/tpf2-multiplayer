@@ -1,16 +1,17 @@
 """Offline checks for the per-job PERF lanes and the train/depot watch switch, on Lua 5.2.
 
 Since 2026-09-23 the update's cost is logged per job ("PERF lanes: ..."), and the two
-log-only watchers (watchDepartures, watchTrains) run only with watch_trains=1 in
-tpf2_slice.cfg: they read every train's path each update and every vehicle every 300
-ticks, and nothing they read feeds a command, the queue or the hash.
+log-only watchers (watchDepartures, watchTrains) sit behind a switch: nothing they read
+feeds a command, the queue or the hash. Since 2026-12-31 they run without any setting
+while they are cheap.
 
 This runs the REAL CM.perfLane / CM.perfLanesText cut out of lockstep.lua and the REAL
 CM.vehWatchOn cut out of vehicles.lua, and checks:
   - lanes accumulate sum and max per name, and the text lists the dearest first
   - the watchers are called only behind CM.vehWatchOn() in update()
-  - the switch is off by default, on with watch_trains=1, and switching off drops
-    their state so switching on again starts clean
+  - with no setting they run once the world hash has listed the trains, and stop for
+    this load past the cost limit; watch_trains=1 / 0 overrides both
+  - switching off drops their state so switching on again starts clean
 
     python tools/perf_lanes_test.py
 """
@@ -75,9 +76,26 @@ check("the PERF log prints the lanes and the window resets them",
       'log("PERF lanes: " .. CM.perfLanesText(u.n))' in ls and "CM.perfLanes = nil" in ls)
 
 # 3. the switch
-lua.execute("cfg = {}; CM.cfgFlag = function(k, d) local v = cfg[k]; if v == nil then return d end; return v end")
+lua.execute("cfg = {}; logs = {}; log = function(s) logs[#logs + 1] = s end; "
+            "CM.diagOn = function() return true end; "
+            "CM.cfgFlag = function(k, d) local v = cfg[k]; if v == nil then return d end; return v end")
+lua.execute("\n".join(re.findall(r"^K\.VEH_WATCH_\w+ = \d+", veh, re.M)))
+lua.execute(cut(veh, "vehWatchCost"))
 lua.execute(cut(veh, "vehWatchOn"))
-check("off by default (no watch_trains in the cfg)", lua.eval("CM.vehWatchOn()") is False)
+check("no setting: off until the world hash has a train list (nobody else is in)", lua.eval("CM.vehWatchOn()") is False)
+lua.execute("CM.diagRailIds = {}")
+check("no setting: on by itself after that", lua.eval("CM.vehWatchOn()") is True)
+lua.execute("CM.diagOn = function() return false end")
+check("diag_desync=0 turns it off too", lua.eval("CM.vehWatchOn()") is False)
+lua.execute("CM.diagOn = function() return true end; for i = 1, 900 do CM.vehWatchCost(1.9) end")
+check("under the cost limit it stays on", lua.eval("CM.vehWatchOn()") is True)
+lua.execute("for i = 1, 299 do CM.vehWatchCost(0.5) end; CM.vehWatchCost(200)")
+check("one slow update does not turn it off", lua.eval("CM.vehWatchOn()") is True)
+lua.execute("cfg.watch_trains = true; for i = 1, 300 do CM.vehWatchCost(5) end; cfg.watch_trains = nil")
+check("watch_trains=1 ignores the cost", lua.eval("CM.vehWatchOn()") is True and lua.eval("#logs") == 0)
+lua.execute("for i = 1, 600 do CM.vehWatchCost(5) end")
+check("too dear on average: off for this load", lua.eval("CM.vehWatchOn()") is False)
+check("and the log says so", "5.0 ms per update" in (lua.eval("logs[1]") or ""))
 lua.execute("cfg.watch_trains = true")
 check("on with watch_trains=1", lua.eval("CM.vehWatchOn()") is True)
 lua.execute("CM.depotSince = { [7] = 3 }; CM.trainWatch = { list = { 1 }, last = { [1] = {} }, at = 5, off = true }")

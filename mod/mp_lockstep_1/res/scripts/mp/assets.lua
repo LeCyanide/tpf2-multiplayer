@@ -128,9 +128,17 @@ function CM.execAssets(c)
 		ctx.gatherBuildings = false
 		ctx.gatherFields = false
 		ctx.player = api.engine.util.getPlayer()
+		-- companies: the engine charges ctx.player, so name the company that made the
+		-- stroke. With our own player here each game charged ITS company (2026-12-31).
+		-- A company with no player yet still gets the stroke: a wrong wallet beats a
+		-- different world.
+		local paid, perr = pcall(CM.cmRoadPlayer, c, ctx)
+		if not paid then log("EXEC ASSETS seq=" .. seq .. ": charged to our own company -- " .. tostring(perr)) end
+		local _, costLog = pcall(CM.diagCostWatch, "ASSETS", seq, tonumber(c.company))
 		api.cmd.sendCommand(api.cmd.make.buildProposal(api.type.SimpleProposal.new(), ctx, false), function(_, success)
 			log(string.format("EXEC ASSETS seq=%s from %s: carrier %s", seq, origin,
 				success and "applied" or "REJECTED -- the assets here now differ"))
+			pcall(costLog, success and "charged" or "rejected")
 			-- originator only: the slice holds the brush (its wait flag) from the
 			-- cancelled stroke until the replay has applied; this empty proposal is
 			-- the marker it releases on (see terrain.lua)
