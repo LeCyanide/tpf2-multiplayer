@@ -77,6 +77,7 @@ CM.cmMyCompany  = nil        -- the company this machine's HUMAN entity plays ri
 CM.cmCompanyPid = {}         -- [cid] = engine player entity on this machine
 CM.cmExpectedCompany = {}    -- conKey -> origin company of a construction replay about to land here
 CM.cmExpectedBal0    = {}    -- conKey -> our balance right before that replay was applied
+CM.cmExpectedBal1    = {}    -- conKey -> our balance right after it, when it was charged at once
 CM.cmOriginCompany   = {}    -- derived: letter -> company, for the cursors
 CM.cmRoster          = {}    -- derived: sorted company ids
 CM.cmBooted     = false      -- the save / lobby file has been read for this load
@@ -646,6 +647,14 @@ function CM.cmInterestTick()
 			CM.cmLog(string.format("CM: interest co%d (pid %s) %d on a loan of %d", cid, tostring(pid), due, loan))
 		end
 	end
+end
+-- Our balance right after a build, read in its own callback: the engine answers inside
+-- sendCommand, so no income falls between the two reads. Read ticks later instead,
+-- income hid part of the price (Dec 12, t=31680: 18,897 short). nil when nothing was
+-- charged yet -- the caller then reads the balance when the build has landed.
+function CM.cmBalAfter(bal0)
+	local bal1 = bal0 and CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
+	return bal1 and bal1 < bal0 and bal1 or nil
 end
 -- Transfer `cost` from company cid to us (refund local, charge the company).
 function CM.cmTransferCost(cid, cost, what)

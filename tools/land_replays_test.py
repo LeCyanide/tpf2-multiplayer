@@ -8,6 +8,7 @@ position instead. This loads the real cons.lua and checks:
   - the load-time prime marks what the save holds as known
   - a replayed construction lands: registered in consByKey, its flag cleared
   - companies mode: the landed replay is handed to the origin company, cost moved
+  - income between the build and the landing does not change that cost
   - an edit's replacement lands, but not the old entity still standing on the spot
   - a construction a few metres off the expected spot is not taken for it
   - a replay that never lands is let go after K.LAND_TIMEOUT_TICKS
@@ -75,7 +76,7 @@ local log = function(s) logs[#logs + 1] = s end
 assert(load(SRC, "@cons.lua"))()(CM, K, log)
 CM.ser = function(t) return "{}" end
 CM.isPlayerConstruction = function(id, file) local w = world[id]; return w ~= nil and w.owned end
-CM.cmExpectedCompany, CM.cmExpectedBal0, CM.cmCompanyPid = {}, {}, { [1] = 7 }
+CM.cmExpectedCompany, CM.cmExpectedBal0, CM.cmExpectedBal1, CM.cmCompanyPid = {}, {}, {}, { [1] = 7 }
 CM.cmMyCompany = 1
 CM.cmReassignConstruction = function(id, cid) handed[#handed + 1] = id .. ">" .. cid end
 CM.cmBalance = function(pid) return 900 end
@@ -86,6 +87,7 @@ function H.remove(id) world[id] = nil end
 function H.prime() CM.pollNewConstructions() end
 function H.expect(x, y) CM.expectedCons[CM.conKey(x, y)] = true end
 function H.expectCompany(x, y, cid, bal0) local k = CM.conKey(x, y); CM.cmExpectedCompany[k] = cid; CM.cmExpectedBal0[k] = bal0 end
+function H.paid(x, y, bal1) CM.cmExpectedBal1[CM.conKey(x, y)] = bal1 end
 function H.tick(n) for _ = 1, n or 1 do CM.ticks = CM.ticks + 1; CM.landReplays() end end
 function H.expected(x, y) return CM.expectedCons[CM.conKey(x, y)] == true end
 function H.rec(x, y) local r = CM.consByKey[CM.conKey(x, y)]; return r and r.id or nil end
@@ -123,6 +125,15 @@ def main():
     R.tick(3)
     check("companies: handed to company 3", R.handed() == "30>3", R.handed())
     check("companies: the build cost moved to it", R.moved() == "3:100", R.moved())
+
+    # 2b. the wallet reads 900 at the landing, but was 750 right after the build:
+    #     150 of income came in between, and the price is still 250
+    R.expect(620.0, 600.0)
+    R.expectCompany(620.0, 600.0, 3, 1000)
+    R.paid(620.0, 600.0, 750)
+    R.put(31, "depot/road_depot.con", 620.0, 600.0, True)
+    R.tick(3)
+    check("companies: income before the landing does not lower the cost", R.moved() == "3:100,3:250", R.moved())
 
     # 3. an owned construction a few metres away is not the replay
     R.expect(700.0, 700.0)

@@ -1569,10 +1569,11 @@ local function landReplayed(id, fn, key, pstr)
 		if ocid then
 			CM.cmExpectedCompany[key] = nil
 			pcall(function() CM.cmReassignConstruction(id, ocid) end)
-			-- R2: the build was charged to OUR wallet; the balance drop since apply is
-			-- the exact cost -> move it to co<ocid>.
-			local bal0 = CM.cmExpectedBal0[key]; CM.cmExpectedBal0[key] = nil
-			local nowBal = CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
+			-- R2: the build was charged to OUR wallet; the balance drop across it is
+			-- the cost -> move it to co<ocid>.
+			local bal0, bal1 = CM.cmExpectedBal0[key], CM.cmExpectedBal1[key]
+			CM.cmExpectedBal0[key], CM.cmExpectedBal1[key] = nil, nil
+			local nowBal = bal1 or CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
 			-- DIAG COST: every input to the move, and why it was skipped (a skip
 			-- used to leave no line: Dec 3, CONX seq=782 on b, ~1.07M never moved)
 			pcall(CM.diagCostDecision, "CON", key, id, ocid, bal0, nowBal, fn)

@@ -544,7 +544,7 @@ function CM.pollVehKeys()
 			registerVehKey(p.key, fresh[1])
 			shipVehicleName(p.key, fresh[1])
 			-- companies mode: a remote company's purchase landed on our player;
-			-- hand the vehicle over and move the cost (balance delta since apply).
+			-- hand the vehicle over and move the cost (balance delta across the buy).
 			if p.company and CM.cmMode == "companies" then
 				-- A vehicle ON A LINE inherits its line's owner; setPlayer on it
 				-- trips a FATAL engine assert (interface.cpp:2340, seen live). The
@@ -557,7 +557,7 @@ function CM.pollVehKeys()
 				end)
 				if onALine then CM.cmLog(string.format("CM: vehicle %d is on a line -> follows its line, setPlayer skipped", fresh[1]))
 				else CM.cmReassignEntity(fresh[1], p.company, "vehicle") end
-				local nowBal = CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
+				local nowBal = p.bal1 or CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany])
 				pcall(CM.diagCostDecision, "VBUY", p.key, fresh[1], p.company, p.bal0, nowBal)
 				if p.bal0 and nowBal then CM.cmTransferCost(p.company, p.bal0 - nowBal, "VBUY " .. p.key) end
 			end
@@ -584,15 +584,10 @@ function forgetVehicle(vid)
 	CM.primedVeh[vid] = nil
 end
 
-local function expectVehicle(key, depotChild, company, hint, bal0)
-	-- companies mode: remember the origin company and our balance BEFORE the
-	-- purchase lands, so the bind step can hand the vehicle over and move the
-	-- exact cost (balance delta) to that company.
-	-- (a caller that bought as our own player passes the balance from before its buy)
-	if bal0 == nil then
-		bal0 = (company and CM.cmMode == "companies") and CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany]) or nil
-	end
-	pendingVehKeys[#pendingVehKeys + 1] = { key = key, depot = depotChild, since = CM.gameTime() or 0, company = company, bal0 = bal0, hint = hint }
+-- companies mode: the origin company and our balance before and after the buy, so the
+-- bind step can hand the vehicle over and move what we paid to that company.
+local function expectVehicle(key, depotChild, company, hint, bal0, bal1)
+	pendingVehKeys[#pendingVehKeys + 1] = { key = key, depot = depotChild, since = CM.gameTime() or 0, company = company, bal0 = bal0, bal1 = bal1, hint = hint }
 end
 
 -- The host's own buy is shipped one tick LATE, on purpose: once the new
@@ -1278,7 +1273,7 @@ function CM.execVBuy(c)
 				log(string.format("EXEC VBUY seq=%s: make.buyVehicle refused: %s", tostring(seq), tostring(cmd)))
 				return
 			end
-			local bal0 = retry and CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany]) or nil
+			local bal0 = (company and CM.cmMode == "companies") and CM.cmBalance(CM.cmCompanyPid[CM.cmMyCompany]) or nil
 			local sentTick = CM.ticks
 			api.cmd.sendCommand(cmd, function(res, success)
 				log(string.format("EXEC VBUY seq=%s origin=%s at=%s construction=%d depot=%s parts=%d success=%s%s step=%d +%d ticks",
@@ -1294,7 +1289,9 @@ function CM.execVBuy(c)
 						if type(r) == "number" then nid = r elseif r ~= nil then nid = tonumber(tostring(r)) end
 					end)
 					if not (nid and nid > 0) then nid = nil end
-					expectVehicle(key, depot, company, nid, bal0)
+					-- bought as the company itself: we paid nothing, so nothing moves
+					local bal1 = who ~= me and bal0 or CM.cmBalAfter(bal0)
+					expectVehicle(key, depot, company, nid, bal0, bal1)
 				elseif not retry and who ~= me then
 					log(string.format("EXEC VBUY seq=%s: company %s could not pay for it here -- buying as our own player and handing it over",
 						tostring(seq), tostring(company)))
